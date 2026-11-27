@@ -296,7 +296,11 @@ class FakeReportsEngine:
         # PUT /projects/{project}/admin/reports/{report}/datasets/{dataset}
         if method == "PUT" and len(parts) == 7 and parts[2] == "admin" and parts[3] == "reports" and parts[5] == "datasets":
             project, report_id, ds_id = parts[1], parts[4], parts[6]
-            self.datasets[(project, report_id, ds_id)] = copy.deepcopy(body)
+            record = copy.deepcopy(body)
+            # Rust engine Serde default: if data_tier omitted, defaults to "sample"
+            if "data_tier" not in record:
+                record["data_tier"] = "sample"
+            self.datasets[(project, report_id, ds_id)] = record
             return {"status": "ok"}
 
         # PUT /projects/{project}/admin/reports/{report}/datasets/{dataset}/meta
@@ -581,6 +585,39 @@ class TestAggregatesRepeatability(unittest.TestCase):
 
         ds = self.engine.datasets.get((self.project, aggregates.REPORT_ID, cid0))
         self.assertEqual(ds["calculation_version"], 1)
+
+    def test_default_publication_retains_sample_provenance(self):
+        """Default publication retains Sample provenance for visual canaries and fixtures."""
+        aggregates.apply_bundle(self.engine, self.project)
+        for m in aggregates.METRICS:
+            ds = self.engine.datasets.get((self.project, aggregates.REPORT_ID, m["id"]))
+            self.assertIsNotNone(ds)
+            self.assertEqual(ds["data_tier"], "sample")
+
+    def test_operational_publication_explicit_real_provenance(self):
+        """Operational publication explicitly carries Real provenance once verified real snapshots exist."""
+        aggregates.apply_bundle(self.engine, self.project, data_tier="real")
+        for m in aggregates.METRICS:
+            ds = self.engine.datasets.get((self.project, aggregates.REPORT_ID, m["id"]))
+            self.assertIsNotNone(ds)
+            self.assertEqual(ds["data_tier"], "real")
+
+    def test_data_tier_provenance_separate_from_freshness_mode(self):
+        """Data tier provenance is independent of live freshness mode across operational vs sample."""
+        # Sample publication: data_tier is sample, freshness_mode is live
+        aggregates.apply_bundle(self.engine, self.project, data_tier="sample")
+        m0 = aggregates.METRICS[0]["id"]
+        ds_sample = self.engine.datasets.get((self.project, aggregates.REPORT_ID, m0))
+        meta_sample = self.engine.dataset_meta.get((self.project, aggregates.REPORT_ID, m0))
+        self.assertEqual(ds_sample["data_tier"], "sample")
+        self.assertEqual(meta_sample["freshness_mode"], "live")
+
+        # Operational publication: data_tier is real, freshness_mode is still live
+        aggregates.apply_bundle(self.engine, self.project, data_tier="real")
+        ds_real = self.engine.datasets.get((self.project, aggregates.REPORT_ID, m0))
+        meta_real = self.engine.dataset_meta.get((self.project, aggregates.REPORT_ID, m0))
+        self.assertEqual(ds_real["data_tier"], "real")
+        self.assertEqual(meta_real["freshness_mode"], "live")
 
 
 if __name__ == "__main__":

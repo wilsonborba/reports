@@ -921,3 +921,107 @@ async fn causal_global_language_bytes_share_produces_exact_nine_and_ninety_one()
     assert_eq!(rs["total_bytes"], json!(1000.0));
     assert_eq!(rs["percentage"], json!(9.0));
 }
+
+#[tokio::test]
+async fn operational_technical_aggregates_publish_real_data_tier_separately_from_live_freshness() {
+    let t = TestApp::new().await;
+    setup(&t).await;
+
+    // 1. Initial publication without explicit data_tier: defaults to sample provenance
+    let def = json!({
+        "title": {"en": "Projects by Status"},
+        "source": SCHEMA,
+        "latest_snapshot": {
+            "order_field": "snapshot_order",
+            "complete_field": "snapshot_complete",
+            "id_field": "snapshot_id"
+        },
+        "where": [
+            {"field": "metric", "op": "eq", "value": "projects_by_status"},
+            {"field": "snapshot_complete", "op": "eq", "value": false}
+        ],
+        "stages": [{
+            "group_by": ["key"],
+            "measures": [{"name": "count", "agg": "sum", "field": "value"}]
+        }],
+        "fields": [f("key", "string"), f("count", "integer")]
+    });
+    t.publish_calculation(PROJECT, "projects-by-status", def).await;
+
+    // Default PUT (data_tier omitted): serde defaults to Sample
+    let (status, body) = t
+        .service(
+            "PUT",
+            &format!("/projects/{PROJECT}/admin/reports/overview/datasets/projects-by-status"),
+            json!({
+                "visibility": "public",
+                "calculation_id": "projects-by-status",
+                "calculation_version": 1
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = t
+        .get(
+            &format!("/projects/{PROJECT}/showcase/overview/cards/projects-by-status"),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data_tier"], "sample");
+
+    let (status, overview) = t
+        .get(&format!("/projects/{PROJECT}/showcase/overview"), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{overview}");
+    assert_eq!(overview["data_tier"], "sample");
+
+    // 2. Operational promotion: PUT with data_tier = "real"
+    let (status, body) = t
+        .service(
+            "PUT",
+            &format!("/projects/{PROJECT}/admin/reports/overview/datasets/projects-by-status"),
+            json!({
+                "data_tier": "real",
+                "visibility": "public",
+                "calculation_id": "projects-by-status",
+                "calculation_version": 1
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Meta PUT sets freshness_mode = "live"
+    let (status, meta_resp) = t
+        .service(
+            "PUT",
+            &format!("/projects/{PROJECT}/admin/reports/overview/datasets/projects-by-status/meta"),
+            json!({
+                "source": "domain",
+                "freshness_mode": "live",
+                "expected_refresh_minutes": 60
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{meta_resp}");
+
+    // 3. Verify public showcase DTO reflects real data_tier while retaining live freshness_mode
+    let (status, body) = t
+        .get(
+            &format!("/projects/{PROJECT}/showcase/overview/cards/projects-by-status"),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data_tier"], "real");
+    assert_eq!(body["meta"]["tier"], "real");
+    assert_eq!(body["meta"]["freshness_mode"], "live");
+
+    let (status, overview) = t
+        .get(&format!("/projects/{PROJECT}/showcase/overview"), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{overview}");
+    assert_eq!(overview["data_tier"], "real");
+    assert_eq!(overview["tiers"], json!(["real"]));
+}

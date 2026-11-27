@@ -329,7 +329,7 @@ def build_calculation(spec: dict) -> dict:
     }
 
 
-def build_bundle() -> dict:
+def build_bundle(data_tier: str = "sample") -> dict:
     return {
         "schema": {
             "schema_name": SCHEMA_NAME,
@@ -350,6 +350,7 @@ def build_bundle() -> dict:
                 "id": spec["id"],
                 "metric": spec["metric"],
                 "visual": spec["visual"],
+                "data_tier": data_tier,
                 "calculation": build_calculation(spec),
                 "meta": {
                     "source": spec["source"],
@@ -613,8 +614,8 @@ def reconcile_calculation(
     return v
 
 
-def apply_bundle(engine: Engine, project: str) -> None:
-    bundle = build_bundle()
+def apply_bundle(engine: Engine, project: str, data_tier: str = "sample") -> None:
+    bundle = build_bundle(data_tier=data_tier)
     schema_version = reconcile_schema(engine, project, SCHEMA_NAME, SCHEMA_FIELDS)
     engine.request(
         "PUT",
@@ -639,6 +640,7 @@ def apply_bundle(engine: Engine, project: str) -> None:
             "PUT",
             f"/projects/{project}/admin/reports/{REPORT_ID}/datasets/{ds_id}",
             {
+                "data_tier": ds.get("data_tier", data_tier),
                 "visibility": "public",
                 "calculation_id": ds_id,
                 "calculation_version": calc_version,
@@ -656,12 +658,18 @@ def apply_bundle(engine: Engine, project: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Initialize aggregate_snapshot catalog definitions.")
     parser.add_argument("--project", default=os.environ.get("REPORTS_AGGREGATE_PROJECT", ""))
+    parser.add_argument(
+        "--data-tier",
+        choices=["sample", "real", "hybrid"],
+        default=os.environ.get("REPORTS_AGGREGATE_DATA_TIER", "sample"),
+        help="Provenance data tier for published datasets (default: sample).",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--dump-json", action="store_true")
     args = parser.parse_args()
 
     if args.dump_json:
-        print(json.dumps(build_bundle(), indent=2, ensure_ascii=False))
+        print(json.dumps(build_bundle(data_tier=args.data_tier), indent=2, ensure_ascii=False))
         return 0
 
     project = args.project.strip()
@@ -672,17 +680,17 @@ def main() -> int:
         return 0 if args.dry_run else 2
 
     if args.dry_run:
-        bundle = build_bundle()
+        bundle = build_bundle(data_tier=args.data_tier)
         print(
             f"Dry run: would publish schema {SCHEMA_NAME} v{SCHEMA_VERSION}, "
-            f"report '{REPORT_ID}', and {len(bundle['datasets'])} datasets/cards for '{project}'"
+            f"report '{REPORT_ID}', and {len(bundle['datasets'])} datasets/cards ({args.data_tier} tier) for '{project}'"
         )
         return 0
 
     engine = Engine(dry_run=False)
-    apply_bundle(engine, project)
+    apply_bundle(engine, project, data_tier=args.data_tier)
     print(
-        f"Prepared {len(METRICS)} aggregate datasets/cards under report '{REPORT_ID}' for '{project}'"
+        f"Prepared {len(METRICS)} aggregate datasets/cards ({args.data_tier} tier) under report '{REPORT_ID}' for '{project}'"
         + (" (dry run)" if args.dry_run else "")
     )
     return 0
