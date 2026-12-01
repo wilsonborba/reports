@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:reports_ui/layouts/report_layout.dart';
 import 'package:reports_ui/services/api_client.dart';
+import 'package:reports_ui/services/catalog_service.dart';
 import 'package:reports_ui/services/report_service.dart';
 import 'package:reports_ui/themes/reports_theme.dart';
 import 'package:reports_ui/views/embed_view.dart';
@@ -37,6 +39,91 @@ void main() {
     final page3 = await service.dataset('cortex', 'report_1', 'a1', lang: 'en');
     expect(page3.rows, equals(page1.rows));
     expect(api.calls['/projects/cortex/showcase/report_1/cards/a1'], greaterThan(initialCalls));
+  });
+
+  test('publicOnly resolves the exact bound template and preserves it through inline limits and allRows', () async {
+    const visual = {
+      'template': 'donut',
+      'version': 1,
+      'mapping': {
+        'category': ['day'],
+        'value': ['value'],
+      },
+      'options': {},
+    };
+    Map<String, dynamic> template(int version) => {
+      'template_id': 'donut',
+      'version': version,
+      'kind': 'chart',
+      'visual': version == 1 ? 'donut' : 'horizontal_bar',
+      'title': 'Donut',
+      'slots': [
+        {'slot_name': 'category', 'role': 'dimension', 'is_required': true, 'min_count': 1, 'max_count': 1, 'accepted_types': ['date']},
+        {'slot_name': 'value', 'role': 'measure', 'is_required': true, 'min_count': 1, 'max_count': 1, 'accepted_types': ['integer']},
+      ],
+      'options': [],
+    };
+    final api = FakeApi()
+      ..withReport('cortex', 'report_1', 1, visual: visual, templates: [template(2), template(1)])
+      ..install(withSession: true);
+    final client = ApiClient(client: api.client);
+    final trapApi = FakeApi();
+    CatalogService.instance = CatalogService(ApiClient(client: trapApi.client));
+    final service = ReportService(client, publicOnly: true);
+    final showcasePath = '/projects/cortex/showcase/report_1';
+    final oldShowcase = api.routes[showcasePath]!;
+    api.routes[showcasePath] = (q) {
+      final body = oldShowcase(q);
+      final card = Map<String, dynamic>.from((body['cards'] as List).single as Map)
+        ..['rows'] = [
+          {'day': '2026-10-01', 'value': 10},
+          {'day': '2026-10-02', 'value': 12},
+          {'day': '2026-10-03', 'value': 15},
+        ]
+        ..['total_rows'] = 3
+        ..['visual'] = visual;
+      return {...body, 'cards': [card]};
+    };
+
+    await service.report('cortex', 'report_1', lang: 'en');
+    final limited = await service.dataset('cortex', 'report_1', 'd1', lang: 'en', limit: 1);
+    expect(limited.rows, hasLength(1));
+    expect(limited.visualTemplate?.version, 1);
+    expect(limited.visualTemplate?.visual, 'donut');
+
+    final all = await service.allRows('cortex', 'report_1', 'd1', lang: 'en', pageSize: 1);
+    expect(all.rows, hasLength(3));
+    expect(all.visual?.template, 'donut');
+    expect(all.visualTemplate?.version, 1);
+    expect(api.calls['/projects/cortex/templates'], 1);
+    expect(trapApi.calls, isEmpty);
+    expect(api.requests.map((request) => request.url.path), contains('/apps/reports/v1/projects/cortex/showcase/report_1'));
+    expect(api.requests.map((request) => request.url.path), isNot(contains('/apps/reports/v1/projects/cortex/reports/report_1')));
+  });
+
+  test('template discovery HTTP failure retains bound card data for the safe unavailable renderer state', () async {
+    const visual = {
+      'template': 'donut',
+      'version': 1,
+      'mapping': {'category': ['day'], 'value': ['value']},
+      'options': {},
+    };
+    final api = FakeApi()
+      ..withReport('cortex', 'report_1', 1, visual: visual)
+      ..install(withSession: false);
+    api.overrides['/projects/cortex/templates'] = (_) => http.Response(
+      '{"code":"unavailable"}',
+      503,
+      headers: {'content-type': 'application/json'},
+    );
+    final client = ApiClient(client: api.client);
+    final service = ReportService(client, publicOnly: true);
+
+    final page = await service.dataset('cortex', 'report_1', 'd1', lang: 'en');
+
+    expect(page.rows, isNotEmpty);
+    expect(page.visual?.template, 'donut');
+    expect(page.visualTemplate, isNull);
   });
 
   test('forceRefresh bypasses cache and re-fetches immediately', () async {

@@ -330,7 +330,7 @@ def build_calculation(spec: dict) -> dict:
 
 
 def build_bundle(data_tier: str = "sample") -> dict:
-    return {
+    bundle = {
         "schema": {
             "schema_name": SCHEMA_NAME,
             "version": SCHEMA_VERSION,
@@ -378,6 +378,88 @@ def build_bundle(data_tier: str = "sample") -> dict:
             for spec in METRICS
         ],
     }
+    for dataset in bundle["datasets"]:
+        dataset["visual_binding"] = visual_binding(dataset)
+    return bundle
+
+
+def visual_binding(ds: dict) -> dict:
+    """Return the binding body accepted by PUT .../datasets/{id}/visual.
+
+    Template ids and versions are owned by the Reports template catalog. This
+    publisher only binds the already-published catalog template to the fields
+    emitted by the pinned calculation.
+    """
+    dataset_id = ds["id"]
+    if dataset_id == "project-language-bytes":
+        mapping = {"category": ["group_key", "key"], "value": ["bytes"]}
+    elif dataset_id == "language-bytes-share":
+        mapping = {"category": ["key"], "value": ["percentage"]}
+    else:
+        mapping = {"category": ["key"], "value": ["count"]}
+    return {
+        "template": ds["visual"],
+        "version": 1,
+        "mapping": mapping,
+        "options": {},
+    }
+
+
+def require_published_visual_templates(engine: Engine, project: str, bundle: dict) -> None:
+    """Preflight exact published template versions before any catalog mutation."""
+    required = {
+        (dataset["visual_binding"]["template"], dataset["visual_binding"]["version"])
+        for dataset in bundle["datasets"]
+    }
+    response = engine.get(f"/projects/{project}/templates")
+    published = {
+        (item.get("template_id"), item.get("version")): item
+        for item in (response.get("templates", []) if isinstance(response, dict) else [])
+    }
+    problems = [
+        f"{template} v{version} is not published"
+        for template, version in sorted(required - published.keys())
+    ]
+    for dataset in bundle["datasets"]:
+        binding = dataset["visual_binding"]
+        identity = (binding["template"], binding["version"])
+        if identity not in published:
+            continue
+        template = published[identity]
+        slots = {slot.get("slot_name"): slot for slot in template.get("slots", [])}
+        if template.get("visual") != binding["template"]:
+            problems.append(f"{identity[0]} v{identity[1]} has an unexpected visual")
+            continue
+        for slot_name, slot in slots.items():
+            count = len(binding["mapping"].get(slot_name, []))
+            if (slot.get("is_required") and count < slot.get("min_count", 0)) or count > slot.get("max_count", 0):
+                problems.append(f"{identity[0]} v{identity[1]} cannot accept the {slot_name} mapping")
+        for slot_name, field_names in binding["mapping"].items():
+            slot = slots.get(slot_name)
+            if slot is None:
+                problems.append(f"{identity[0]} v{identity[1]} is missing the {slot_name} slot")
+                continue
+            expected_role = "dimension" if slot_name == "category" else "measure"
+            if slot.get("role") != expected_role or not slot.get("is_required"):
+                problems.append(f"{identity[0]} v{identity[1]} has an incompatible {slot_name} slot")
+                continue
+            count = len(field_names)
+            if (slot.get("is_required") and count < slot.get("min_count", 0)) or count > slot.get("max_count", 0):
+                problems.append(f"{identity[0]} v{identity[1]} cannot accept the {slot_name} mapping")
+                continue
+            fields = {field["name"]: field for field in dataset["calculation"].get("fields", [])}
+            accepted_types = set(slot.get("accepted_types", []))
+            for field_name in field_names:
+                field = fields.get(field_name)
+                if field is None or (accepted_types and field.get("type") not in accepted_types):
+                    problems.append(f"{identity[0]} v{identity[1]} cannot accept field {field_name}")
+    if problems:
+        names = ", ".join(problems)
+        raise RuntimeError(
+            "aggregate catalog requires these published visual templates before it can "
+            f"publish datasets: {names}. Run `reports publish-aggregate-visual-templates` "
+            "then retry; no catalog writes were performed."
+        )
 
 
 def schema_fields_equal(a_fields: list[dict], b_fields: list[dict]) -> bool:
@@ -616,6 +698,7 @@ def reconcile_calculation(
 
 def apply_bundle(engine: Engine, project: str, data_tier: str = "sample") -> None:
     bundle = build_bundle(data_tier=data_tier)
+    require_published_visual_templates(engine, project, bundle)
     schema_version = reconcile_schema(engine, project, SCHEMA_NAME, SCHEMA_FIELDS)
     engine.request(
         "PUT",
@@ -623,10 +706,11 @@ def apply_bundle(engine: Engine, project: str, data_tier: str = "sample") -> Non
         {
             "title": bundle["report"]["title"],
             "visibility": bundle["report"]["visibility"],
+            "metadata": {"card_order": [ds["id"] for ds in bundle["datasets"]]},
         },
     )
     existing_calcs = engine.get(f"/admin/projects/{project}/calculations")
-    for order, ds in enumerate(bundle["datasets"], start=1):
+    for ds in bundle["datasets"]:
         ds_id = ds["id"]
         calc_version = reconcile_calculation(
             engine,
@@ -644,9 +728,12 @@ def apply_bundle(engine: Engine, project: str, data_tier: str = "sample") -> Non
                 "visibility": "public",
                 "calculation_id": ds_id,
                 "calculation_version": calc_version,
-                "visual": ds["visual"],
-                "card_order": order,
             },
+        )
+        engine.request(
+            "PUT",
+            f"/projects/{project}/admin/reports/{REPORT_ID}/datasets/{ds_id}/visual",
+            ds["visual_binding"],
         )
         engine.request(
             "PUT",

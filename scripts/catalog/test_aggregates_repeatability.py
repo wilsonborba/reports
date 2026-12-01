@@ -156,12 +156,35 @@ class FakeReportsEngine:
         self.calculations: dict[tuple[str, str], list[dict]] = {}
         self.reports: dict[tuple[str, str], dict] = {}
         self.datasets: dict[tuple[str, str, str], dict] = {}
+        self.visual_bindings: dict[tuple[str, str, str], dict] = {}
         self.dataset_meta: dict[tuple[str, str, str], dict] = {}
         self.call_log: list[tuple[str, str]] = []
+        self.request_bodies: list[tuple[str, str, dict]] = []
+        # Canonical templates published by the explicit Reports operator command.
+        # Keep this fixture independent of METRICS so publisher requirements are not self-accepted.
+        self.published_templates = [
+            {"template_id": "horizontal_bar", "version": 1, "visual": "horizontal_bar", "slots": [
+                {"slot_name": "category", "role": "dimension", "is_required": True, "min_count": 1, "max_count": 1, "accepted_types": ["string"]},
+                {"slot_name": "value", "role": "measure", "is_required": True, "min_count": 1, "max_count": 1, "accepted_types": ["integer", "float", "percent"]},
+            ]},
+            {"template_id": "stacked_bar", "version": 1, "visual": "stacked_bar", "slots": [
+                {"slot_name": "category", "role": "dimension", "is_required": True, "min_count": 1, "max_count": 2, "accepted_types": ["string"]},
+                {"slot_name": "value", "role": "measure", "is_required": True, "min_count": 1, "max_count": 4, "accepted_types": ["integer", "float", "percent"]},
+            ]},
+            {"template_id": "donut", "version": 1, "visual": "donut", "slots": [
+                {"slot_name": "category", "role": "dimension", "is_required": True, "min_count": 1, "max_count": 1, "accepted_types": ["string", "enum", "boolean"]},
+                {"slot_name": "value", "role": "measure", "is_required": True, "min_count": 1, "max_count": 1, "accepted_types": ["integer", "float", "percent"]},
+            ]},
+        ]
 
     def request(self, method: str, path: str, body=None, fixture: bool = True):
         self.call_log.append((method, path))
+        self.request_bodies.append((method, path, copy.deepcopy(body)))
         parts = path.strip("/").split("/")
+
+        # GET /projects/{project}/templates (public discovery, published versions only)
+        if method == "GET" and len(parts) == 3 and parts[0] == "projects" and parts[2] == "templates":
+            return {"templates": copy.deepcopy(self.published_templates)}
 
         # GET /admin/projects/{project}/schemas
         if method == "GET" and len(parts) == 4 and parts[0] == "admin" and parts[1] == "projects" and parts[3] == "schemas":
@@ -303,6 +326,19 @@ class FakeReportsEngine:
             self.datasets[(project, report_id, ds_id)] = record
             return {"status": "ok"}
 
+        # PUT /projects/{project}/admin/reports/{report}/datasets/{dataset}/visual
+        if method == "PUT" and len(parts) == 8 and parts[2] == "admin" and parts[3] == "reports" and parts[5] == "datasets" and parts[7] == "visual":
+            project, report_id, ds_id = parts[1], parts[4], parts[6]
+            if not any(
+                item["template_id"] == body.get("template") and item["version"] == body.get("version")
+                for item in self.published_templates
+            ):
+                raise FakeEngineError(404, method, path, "Published template not found")
+            if (project, report_id, ds_id) not in self.datasets:
+                raise FakeEngineError(404, method, path, "Dataset not found")
+            self.visual_bindings[(project, report_id, ds_id)] = copy.deepcopy(body)
+            return copy.deepcopy(body)
+
         # PUT /projects/{project}/admin/reports/{report}/datasets/{dataset}/meta
         if method == "PUT" and len(parts) == 8 and parts[2] == "admin" and parts[3] == "reports" and parts[5] == "datasets" and parts[7] == "meta":
             project, report_id, ds_id = parts[1], parts[4], parts[6]
@@ -321,7 +357,7 @@ class TestAggregatesRepeatability(unittest.TestCase):
         self.project = "test-project"
 
     def test_fresh_apply_bundle(self):
-        """Initial run on empty catalog publishes schema v1 and 7 calculation v1s bound to schema v1."""
+        """Initial run on empty catalog publishes schema v1 and eight calculations with real visual bindings."""
         aggregates.apply_bundle(self.engine, self.project)
 
         # Check schema v1
@@ -345,6 +381,68 @@ class TestAggregatesRepeatability(unittest.TestCase):
             self.assertIsNotNone(ds)
             self.assertEqual(ds["calculation_version"], 1)
             self.assertEqual(ds["visibility"], "public")
+
+        bindings = {
+            key[2]: body
+            for key, body in self.engine.visual_bindings.items()
+            if key[:2] == (self.project, aggregates.REPORT_ID)
+        }
+        self.assertEqual(set(bindings), {spec["id"] for spec in aggregates.METRICS})
+        self.assertEqual(
+            bindings["project-language-bytes"]["mapping"],
+            {"category": ["group_key", "key"], "value": ["bytes"]},
+        )
+        self.assertEqual(
+            bindings["language-bytes-share"]["mapping"],
+            {"category": ["key"], "value": ["percentage"]},
+        )
+        visual_calls = [
+            (path, body)
+            for method, path, body in self.engine.request_bodies
+            if method == "PUT" and path.endswith("/visual")
+        ]
+        self.assertEqual(len(visual_calls), 8)
+        self.assertTrue(all(body["version"] == 1 and body["options"] == {} for _, body in visual_calls))
+        self.assertEqual(
+            self.engine.call_log[0],
+            ("GET", f"/projects/{self.project}/templates"),
+            "template discovery preflight must precede every catalog mutation",
+        )
+        self.assertEqual(
+            self.engine.reports[(self.project, aggregates.REPORT_ID)]["metadata"]["card_order"],
+            [spec["id"] for spec in aggregates.METRICS],
+        )
+        self.assertTrue(
+            all(
+                "visual" not in self.engine.datasets[(self.project, aggregates.REPORT_ID, spec["id"])]
+                and "card_order" not in self.engine.datasets[(self.project, aggregates.REPORT_ID, spec["id"])]
+                for spec in aggregates.METRICS
+            )
+        )
+
+    def test_missing_published_visual_template_fails_before_any_catalog_write(self):
+        self.engine.published_templates = [
+            item for item in self.engine.published_templates if item["template_id"] != "donut"
+        ]
+
+        with self.assertRaisesRegex(RuntimeError, "donut v1"):
+            aggregates.apply_bundle(self.engine, self.project)
+
+        self.assertEqual(
+            [(method, path) for method, path in self.engine.call_log if method != "GET"],
+            [],
+        )
+
+    def test_incompatible_published_visual_contract_fails_before_any_catalog_write(self):
+        self.engine.published_templates[0]["visual"] = "bar"
+
+        with self.assertRaisesRegex(RuntimeError, "unexpected visual"):
+            aggregates.apply_bundle(self.engine, self.project)
+
+        self.assertEqual(
+            [(method, path) for method, path in self.engine.call_log if method != "GET"],
+            [],
+        )
 
     def test_second_run_repeatability_with_independent_rust_serde_defaults(self):
         """Second run against independent Rust-serde shapes creates 0 versions and 0 POSTs."""

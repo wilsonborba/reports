@@ -18,4 +18,6 @@ pub enum Commands {
         #[arg(long, env = "SERVER_HOST", default_value = crate::core::config::DEFAULT_HOST)]
         host: String,
     },
+    /// Explicitly create and publish the canonical templates required by the technical aggregate catalog.
+    PublishAggregateVisualTemplates,
 }

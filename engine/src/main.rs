@@ -9,13 +9,19 @@ async fn main() -> anyhow::Result<()> {
 
     let cli = Cli::parse();
     let mut settings = Settings::default();
-    reports::core::logs::init(&settings, reports::core::logs::sender());
-
     match cli.command {
         Commands::Serve { port, host } => {
+            reports::core::logs::init(&settings, reports::core::logs::sender());
             settings.server_port = port;
             settings.server_host = host;
             run_server(settings).await?;
+        }
+        Commands::PublishAggregateVisualTemplates => {
+            let db = reports::dal::Db::connect(&settings.database_url)?;
+            db.check_schema().await?;
+            reports::dal::templates::ensure_aggregate_visual_templates(&db).await?;
+            db.pool.close().await;
+            println!("Aggregate visual template prerequisites are ready.");
         }
     }
     Ok(())
