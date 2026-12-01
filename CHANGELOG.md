@@ -13,6 +13,7 @@
 ### Bug fixes
 
 - *(telemetry)* Replace tracking dependency with screen_trail (#39)
+- *(reports)* Publish and preserve visual bindings
 
 ### Documentation
 
