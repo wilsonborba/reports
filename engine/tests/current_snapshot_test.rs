@@ -587,6 +587,19 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+    reports::dal::templates::ensure_aggregate_visual_templates(&t.state.stores.db)
+        .await
+        .unwrap();
+    reports::dal::templates::ensure_aggregate_visual_templates(&t.state.stores.db)
+        .await
+        .unwrap();
+    let (status, templates) = t.get(&format!("/projects/{PROJECT}/templates"), &[]).await;
+    assert_eq!(status, StatusCode::OK, "{templates}");
+    for id in ["horizontal_bar", "stacked_bar", "donut"] {
+        assert!(templates["templates"].as_array().unwrap().iter().any(|template| {
+            template["template_id"] == id && template["version"] == 1
+        }));
+    }
 
     // Publish schema from bundle.
     let schema = &bundle["schema"];
@@ -614,7 +627,7 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Publish technical-aggregates report & all 7 calculations/cards/meta.
+    // Publish technical-aggregates report & all eight calculations/cards/meta.
     let report = &bundle["report"];
     let report_id = report["id"].as_str().unwrap();
     let (status, body) = t
@@ -623,7 +636,8 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
             &format!("/projects/{PROJECT}/admin/reports/{report_id}"),
             json!({
                 "title": report["title"],
-                "visibility": report["visibility"]
+                "visibility": report["visibility"],
+                "metadata": {"card_order": bundle["datasets"].as_array().unwrap().iter().map(|ds| ds["id"].clone()).collect::<Vec<_>>()}
             }),
         )
         .await;
@@ -631,7 +645,7 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
 
     let datasets = bundle["datasets"].as_array().unwrap();
     assert_eq!(datasets.len(), 8);
-    for (idx, ds) in datasets.iter().enumerate() {
+    for ds in datasets {
         let id = ds["id"].as_str().unwrap();
         let (status, body) = t
             .service(
@@ -656,10 +670,16 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
                 json!({
                     "visibility": "public",
                     "calculation_id": id,
-                    "calculation_version": 1,
-                    "visual": ds["visual"],
-                    "card_order": idx + 1
+                    "calculation_version": 1
                 }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (status, body) = t
+            .service(
+                "PUT",
+                &format!("/projects/{PROJECT}/admin/reports/{report_id}/datasets/{id}/visual"),
+                ds["visual_binding"].clone(),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -736,6 +756,31 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
         .await;
     assert_eq!(status, StatusCode::OK, "{showcase}");
     assert_eq!(showcase["cards"].as_array().unwrap().len(), 8);
+    let expected_order = bundle["datasets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|dataset| dataset["id"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        showcase["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|card| card["dataset_id"].clone())
+            .collect::<Vec<_>>(),
+        expected_order,
+        "report metadata card_order controls public card order"
+    );
+    for dataset in bundle["datasets"].as_array().unwrap() {
+        let card = showcase["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|card| card["dataset_id"] == dataset["id"])
+            .unwrap();
+        assert_eq!(card["visual"], dataset["visual_binding"]);
+    }
 
     let (status, skill_card) = t
         .get(

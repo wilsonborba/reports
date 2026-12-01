@@ -1,5 +1,8 @@
+import 'package:reports_view/reports_view.dart' show VisualTemplate;
+
 import '../models/report.dart';
 import 'api_client.dart';
+import 'catalog_service.dart';
 import 'session_store.dart';
 
 /// Report and dataset data with the access rules of the engine.
@@ -14,13 +17,15 @@ class ReportService {
   final ApiClient api;
   final Duration ttl;
   final bool publicOnly;
+  final CatalogService templateCatalog;
   final Map<String, (DateTime, ReportView)> _reports = {};
   final Map<String, (DateTime, DatasetPage)> _datasets = {};
 
   /// Rows of a public card that the showcase sends inline.
   static const int showcaseRows = 500;
 
-  ReportService(this.api, {this.ttl = const Duration(minutes: 5), this.publicOnly = false});
+  ReportService(this.api, {this.ttl = const Duration(minutes: 5), this.publicOnly = false, CatalogService? templateCatalog})
+      : templateCatalog = templateCatalog ?? CatalogService(api, ttl: ttl);
 
   String get _mode => !publicOnly && SessionStore.instance.hasSession ? 'u:${SessionStore.instance.user?.userId}' : 'guest';
 
@@ -45,7 +50,10 @@ class ReportService {
     final guestKey = 'guest/$project/$report/$lang/${tier ?? ''}';
     final now = DateTime.now();
     _reports[guestKey] = (now, showcase.view);
-    showcase.pages.forEach((id, page) => _datasets[_datasetKey('guest', project, report, id, lang, showcaseRows, 0, const {})] = (now, page));
+    for (final entry in showcase.pages.entries) {
+      final page = await _resolveVisual(entry.value, project, lang);
+      _datasets[_datasetKey('guest', project, report, entry.key, lang, showcaseRows, 0, const {})] = (now, page);
+    }
     return showcase.view;
   }
 
@@ -65,7 +73,7 @@ class ReportService {
     if (mode == 'guest' && offset == 0 && filters.isEmpty && limit <= showcaseRows) {
       final inline = _datasets[_datasetKey('guest', project, report, datasetId, lang, showcaseRows, 0, const {})];
       if (inline != null && (!forceRefresh && DateTime.now().difference(inline.$1) < ttl) && (inline.$2.rows.length < showcaseRows || limit == showcaseRows)) {
-        final page = DatasetPage(descriptor: inline.$2.descriptor, rows: inline.$2.rows.take(limit).toList(), offset: 0, limit: limit, totalRows: inline.$2.totalRows, lineage: inline.$2.lineage);
+        final page = DatasetPage(descriptor: inline.$2.descriptor, rows: inline.$2.rows.take(limit).toList(), offset: 0, limit: limit, totalRows: inline.$2.totalRows, lineage: inline.$2.lineage, visual: inline.$2.visual, visualTemplate: inline.$2.visualTemplate);
         _datasets[key] = (inline.$1, page);
         return page;
       }
@@ -74,7 +82,7 @@ class ReportService {
     final session = SessionStore.instance;
     if (!publicOnly && session.hasSession) {
       try {
-        final page = DatasetPage.fromJson(await api.getJson('/projects/$project/reports/$report/datasets/$datasetId', query));
+        final page = await _resolveVisual(DatasetPage.fromJson(await api.getJson('/projects/$project/reports/$report/datasets/$datasetId', query)), project, lang);
         _datasets[key] = (DateTime.now(), page);
         return page;
       } on ApiException catch (e) {
@@ -82,7 +90,7 @@ class ReportService {
         session.markExpired();
       }
     }
-    final page = DatasetPage.fromJson(await api.getJson('/projects/$project/showcase/$report/cards/$datasetId', query));
+    final page = await _resolveVisual(DatasetPage.fromJson(await api.getJson('/projects/$project/showcase/$report/cards/$datasetId', query)), project, lang);
     _datasets[_datasetKey('guest', project, report, datasetId, lang, limit, offset, filters)] = (DateTime.now(), page);
     return page;
   }
@@ -100,7 +108,45 @@ class ReportService {
       rows.addAll(next.rows);
       offset += next.rows.length;
     }
-    return DatasetPage(descriptor: first.descriptor, rows: rows.take(target).toList(), offset: 0, limit: target, totalRows: first.totalRows, lineage: first.lineage);
+    return DatasetPage(descriptor: first.descriptor, rows: rows.take(target).toList(), offset: 0, limit: target, totalRows: first.totalRows, lineage: first.lineage, visual: first.visual, visualTemplate: first.visualTemplate);
+  }
+
+  Future<DatasetPage> _resolveVisual(DatasetPage page, String project, String lang) async {
+    final binding = page.visual;
+    if (binding == null) return page;
+    final List<VisualTemplate> templates;
+    try {
+      templates = await templateCatalog.templates(project, lang: lang);
+    } on ApiException {
+      // Retain the data and binding. The renderer shows its localized unavailable state
+      // when metadata cannot be resolved instead of guessing from fields or losing the card.
+      return DatasetPage(
+        descriptor: page.descriptor,
+        rows: page.rows,
+        offset: page.offset,
+        limit: page.limit,
+        totalRows: page.totalRows,
+        lineage: page.lineage,
+        visual: binding,
+      );
+    }
+    VisualTemplate? template;
+    for (final candidate in templates) {
+      if (candidate.templateId == binding.template && candidate.version == binding.version) {
+        template = candidate;
+        break;
+      }
+    }
+    return DatasetPage(
+      descriptor: page.descriptor,
+      rows: page.rows,
+      offset: page.offset,
+      limit: page.limit,
+      totalRows: page.totalRows,
+      lineage: page.lineage,
+      visual: binding,
+      visualTemplate: template,
+    );
   }
 
   int get cachedDatasets => _datasets.length;
