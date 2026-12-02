@@ -92,6 +92,8 @@ pub struct DomainProjectLanguageSnapshot {
     pub status: String,
     pub total_bytes: Option<i64>,
     pub items: Vec<DomainLanguageBytes>,
+    #[serde(default)]
+    pub observed_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -101,6 +103,8 @@ pub struct DomainAggregateInputs {
     pub languages_distribution: BTreeMap<String, i64>,
     pub project_languages: Vec<DomainProjectLanguageSnapshot>,
     pub project_count: usize,
+    #[serde(default)]
+    pub source_observed_at: Option<String>,
 }
 
 #[async_trait]
@@ -212,6 +216,81 @@ fn parse_count_map(data: &Value, key: &str) -> Result<BTreeMap<String, i64>, Rep
     Ok(out)
 }
 
+fn parse_observed_at(slug: &str, dist: &Value) -> Result<Option<String>, ReportError> {
+    match dist.get("observed_at") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return Err(ReportError::Unavailable(format!(
+                    "domain_api project {slug} returned blank language observed_at"
+                )));
+            }
+            let parsed = chrono::DateTime::parse_from_rfc3339(trimmed).map_err(|_| {
+                ReportError::Unavailable(format!(
+                    "domain_api project {slug} returned invalid language observed_at"
+                ))
+            })?;
+            Ok(Some(parsed.with_timezone(&chrono::Utc).to_rfc3339()))
+        }
+        Some(_) => Err(ReportError::Unavailable(format!(
+            "domain_api project {slug} returned non-string language observed_at"
+        ))),
+    }
+}
+
+fn require_items_array<'a>(slug: &str, dist: &'a Value) -> Result<&'a Vec<Value>, ReportError> {
+    dist.get("items").and_then(Value::as_array).ok_or_else(|| {
+        ReportError::Unavailable(format!(
+            "domain_api project {slug} missing language_distribution.items array"
+        ))
+    })
+}
+
+fn parse_language_items(
+    slug: &str,
+    raw_items: &[Value],
+    require_zero_bytes: bool,
+) -> Result<(Vec<DomainLanguageBytes>, i64), ReportError> {
+    let mut items = Vec::with_capacity(raw_items.len());
+    let mut seen = BTreeSet::new();
+    let mut sum: i64 = 0;
+    for entry in raw_items {
+        if !entry.is_object() {
+            return Err(ReportError::Unavailable(format!(
+                "domain_api project {slug} language item must be an object"
+            )));
+        }
+        let language = text(entry, "language").ok_or_else(|| {
+            ReportError::Unavailable(format!("domain_api project {slug} has empty language name"))
+        })?;
+        if !seen.insert(language.clone()) {
+            return Err(ReportError::Unavailable(format!(
+                "domain_api project {slug} has duplicate language '{language}'"
+            )));
+        }
+        let bytes = entry
+            .get("bytes")
+            .and_then(Value::as_i64)
+            .filter(|n| *n >= 0)
+            .ok_or_else(|| {
+                ReportError::Unavailable(format!(
+                    "domain_api project {slug} has invalid bytes for {language}"
+                ))
+            })?;
+        if require_zero_bytes && bytes != 0 {
+            return Err(ReportError::Unavailable(format!(
+                "domain_api project {slug} empty language snapshot has non-zero bytes for {language}"
+            )));
+        }
+        sum = sum.checked_add(bytes).ok_or_else(|| {
+            ReportError::Unavailable(format!("domain_api project {slug} byte sum overflow"))
+        })?;
+        items.push(DomainLanguageBytes { language, bytes });
+    }
+    Ok((items, sum))
+}
+
 pub fn normalize_language_distribution(
     slug: &str,
     data: &Value,
@@ -219,6 +298,7 @@ pub fn normalize_language_distribution(
     let dist = data
         .get("typed_statistics")
         .and_then(|ts| ts.get("language_distribution"))
+        .and_then(|v| v.as_object().map(|_| v))
         .ok_or_else(|| {
             ReportError::Unavailable(format!(
                 "domain_api project {slug} missing typed_statistics.language_distribution"
@@ -227,27 +307,58 @@ pub fn normalize_language_distribution(
     let status = dist
         .get("status")
         .and_then(Value::as_str)
-        .unwrap_or("unavailable")
+        .ok_or_else(|| {
+            ReportError::Unavailable(format!(
+                "domain_api project {slug} missing language_distribution.status"
+            ))
+        })?
         .to_string();
+    let observed_at = parse_observed_at(slug, dist)?;
+    let raw_items = require_items_array(slug, dist)?;
+
     match status.as_str() {
-        "unavailable" => Ok(DomainProjectLanguageSnapshot {
-            slug: slug.to_string(),
-            status,
-            total_bytes: None,
-            items: Vec::new(),
-        }),
-        "empty" => {
-            let total = dist.get("total_bytes").and_then(Value::as_i64).unwrap_or(0);
-            if total != 0 {
+        "unavailable" => {
+            if !matches!(dist.get("total_bytes"), Some(Value::Null)) {
                 return Err(ReportError::Unavailable(format!(
-                    "domain_api project {slug} empty language snapshot has non-zero total_bytes"
+                    "domain_api project {slug} unavailable language snapshot requires null total_bytes"
+                )));
+            }
+            if !raw_items.is_empty() {
+                return Err(ReportError::Unavailable(format!(
+                    "domain_api project {slug} unavailable language snapshot must have empty items"
+                )));
+            }
+            if observed_at.is_some() {
+                return Err(ReportError::Unavailable(format!(
+                    "domain_api project {slug} unavailable language snapshot cannot carry observed_at"
                 )));
             }
             Ok(DomainProjectLanguageSnapshot {
                 slug: slug.to_string(),
                 status,
-                total_bytes: Some(0),
+                total_bytes: None,
                 items: Vec::new(),
+                observed_at: None,
+            })
+        }
+        "empty" => {
+            let total = dist.get("total_bytes").and_then(Value::as_i64).ok_or_else(|| {
+                ReportError::Unavailable(format!(
+                    "domain_api project {slug} empty language snapshot requires integer total_bytes=0"
+                ))
+            })?;
+            if total != 0 {
+                return Err(ReportError::Unavailable(format!(
+                    "domain_api project {slug} empty language snapshot requires total_bytes=0"
+                )));
+            }
+            let (items, _) = parse_language_items(slug, raw_items, true)?;
+            Ok(DomainProjectLanguageSnapshot {
+                slug: slug.to_string(),
+                status,
+                total_bytes: Some(0),
+                items,
+                observed_at,
             })
         }
         "available" => {
@@ -260,33 +371,7 @@ pub fn normalize_language_distribution(
                         "domain_api project {slug} available language snapshot missing positive total_bytes"
                     ))
                 })?;
-            let raw_items = dist.get("items").and_then(Value::as_array).ok_or_else(|| {
-                ReportError::Unavailable(format!(
-                    "domain_api project {slug} missing language_distribution.items"
-                ))
-            })?;
-            let mut items = Vec::with_capacity(raw_items.len());
-            let mut sum: i64 = 0;
-            for entry in raw_items {
-                let language = text(entry, "language").ok_or_else(|| {
-                    ReportError::Unavailable(format!(
-                        "domain_api project {slug} has empty language name"
-                    ))
-                })?;
-                let bytes = entry
-                    .get("bytes")
-                    .and_then(Value::as_i64)
-                    .filter(|n| *n >= 0)
-                    .ok_or_else(|| {
-                        ReportError::Unavailable(format!(
-                            "domain_api project {slug} has invalid bytes for {language}"
-                        ))
-                    })?;
-                sum = sum.checked_add(bytes).ok_or_else(|| {
-                    ReportError::Unavailable(format!("domain_api project {slug} byte sum overflow"))
-                })?;
-                items.push(DomainLanguageBytes { language, bytes });
-            }
+            let (items, sum) = parse_language_items(slug, raw_items, false)?;
             if items.is_empty() || sum != total_bytes {
                 return Err(ReportError::Unavailable(format!(
                     "domain_api project {slug} language bytes sum ({sum}) differs from total_bytes ({total_bytes})"
@@ -297,12 +382,141 @@ pub fn normalize_language_distribution(
                 status,
                 total_bytes: Some(total_bytes),
                 items,
+                observed_at,
             })
         }
         other => Err(ReportError::Unavailable(format!(
             "domain_api project {slug} returned unknown language status '{other}'"
         ))),
     }
+}
+
+fn require_usize_field(data: &Value, key: &str) -> Result<usize, ReportError> {
+    let raw = data.get(key).and_then(Value::as_u64).ok_or_else(|| {
+        ReportError::Unavailable(format!(
+            "domain_api /projects missing integer field '{key}'"
+        ))
+    })?;
+    usize::try_from(raw)
+        .map_err(|_| ReportError::Unavailable(format!("domain_api /projects '{key}' out of range")))
+}
+
+impl HttpDomain {
+    /// Collects all unique project slugs across bounded pagination with strict completeness proof.
+    pub async fn collect_paginated_slugs(
+        &self,
+        page_limit: usize,
+        max_pages: usize,
+    ) -> Result<Vec<String>, ReportError> {
+        let mut seen_ids = BTreeSet::new();
+        let mut seen_slugs = BTreeSet::new();
+        let mut slugs = Vec::new();
+        let mut expected_total: Option<usize> = None;
+        let mut completed = false;
+
+        for page in 1..=max_pages {
+            let url = format!("{}/projects?page={page}&limit={page_limit}", self.base_url);
+            let body = get_json_bounded(
+                &self.client,
+                &url,
+                "domain_api projects",
+                DEFAULT_HTTP_ATTEMPTS,
+            )
+            .await?;
+            let data = body.get("data").filter(|v| v.is_object()).ok_or_else(|| {
+                ReportError::Unavailable("domain_api /projects missing data object".into())
+            })?;
+            let resp_page = require_usize_field(data, "page")?;
+            if resp_page != page {
+                return Err(ReportError::Unavailable(format!(
+                    "domain_api /projects returned page {resp_page}, expected {page}"
+                )));
+            }
+            let resp_limit = require_usize_field(data, "limit")?;
+            if resp_limit == 0 || resp_limit > PROJECT_PAGE_LIMIT {
+                return Err(ReportError::Unavailable(format!(
+                    "domain_api /projects returned invalid limit {resp_limit}"
+                )));
+            }
+            let page_total = require_usize_field(data, "total")?;
+            match expected_total {
+                None => expected_total = Some(page_total),
+                Some(prev) if prev != page_total => {
+                    return Err(ReportError::Unavailable(format!(
+                        "domain_api /projects total changed mid-pagination ({prev} -> {page_total})"
+                    )));
+                }
+                Some(_) => {}
+            }
+            let items = data.get("items").and_then(Value::as_array).ok_or_else(|| {
+                ReportError::Unavailable("domain_api /projects missing data.items array".into())
+            })?;
+            if page_total == 0 {
+                if !items.is_empty() {
+                    return Err(ReportError::Unavailable(
+                        "domain_api /projects returned non-empty items while total=0".into(),
+                    ));
+                }
+                completed = true;
+                break;
+            }
+            if items.is_empty() {
+                return Err(ReportError::Unavailable(format!(
+                    "domain_api /projects returned premature empty page {page} ({} of {page_total})",
+                    slugs.len()
+                )));
+            }
+            for item in items {
+                let p = normalize(item, &self.public_base).ok_or_else(|| {
+                    ReportError::Unavailable("domain_api /projects item missing id or slug".into())
+                })?;
+                if !seen_ids.insert(p.id.clone()) || !seen_slugs.insert(p.slug.clone()) {
+                    return Err(ReportError::Unavailable(format!(
+                        "domain_api /projects returned duplicate project identity '{}/{}'",
+                        p.id, p.slug
+                    )));
+                }
+                slugs.push(p.slug);
+            }
+            if slugs.len() > page_total {
+                return Err(ReportError::Unavailable(format!(
+                    "domain_api /projects returned {} unique projects exceeding total {page_total}",
+                    slugs.len()
+                )));
+            }
+            if slugs.len() == page_total {
+                completed = true;
+                break;
+            }
+            if items.len() < resp_limit {
+                return Err(ReportError::Unavailable(format!(
+                    "domain_api /projects short page {page} left {} of {page_total} projects",
+                    slugs.len()
+                )));
+            }
+        }
+
+        let total = expected_total.ok_or_else(|| {
+            ReportError::Unavailable("domain_api /projects produced no pagination proof".into())
+        })?;
+        if !completed || slugs.len() != total {
+            return Err(ReportError::Unavailable(format!(
+                "domain_api paginated read incomplete or exceeded {max_pages}-page cap ({} of {total})",
+                slugs.len()
+            )));
+        }
+        Ok(slugs)
+    }
+}
+
+fn latest_observed_at(snapshots: &[DomainProjectLanguageSnapshot]) -> Option<String> {
+    snapshots
+        .iter()
+        .filter_map(|s| s.observed_at.as_deref())
+        .filter_map(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .max()
+        .map(|dt| dt.to_rfc3339())
 }
 
 #[async_trait]
@@ -347,57 +561,9 @@ impl DomainSource for HttpDomain {
         let categories_distribution = parse_count_map(landing_data, "categories_distribution")?;
         let languages_distribution = parse_count_map(landing_data, "languages_distribution")?;
 
-        let mut seen = BTreeSet::new();
-        let mut slugs = Vec::new();
-        let mut reported_total: Option<usize> = None;
-        for page in 1..=MAX_PROJECT_PAGES {
-            let url = format!(
-                "{}/projects?page={page}&limit={PROJECT_PAGE_LIMIT}",
-                self.base_url
-            );
-            let body = get_json_bounded(
-                &self.client,
-                &url,
-                "domain_api projects",
-                DEFAULT_HTTP_ATTEMPTS,
-            )
+        let slugs = self
+            .collect_paginated_slugs(PROJECT_PAGE_LIMIT, MAX_PROJECT_PAGES)
             .await?;
-            let data = body.get("data").unwrap_or(&Value::Null);
-            if reported_total.is_none() {
-                reported_total = data
-                    .get("total")
-                    .and_then(Value::as_u64)
-                    .map(|v| v as usize);
-            }
-            let items = data.get("items").and_then(Value::as_array).ok_or_else(|| {
-                ReportError::Unavailable("domain_api /projects missing data.items array".into())
-            })?;
-            if items.is_empty() {
-                break;
-            }
-            for item in items {
-                let p = normalize(item, &self.public_base).ok_or_else(|| {
-                    ReportError::Unavailable("domain_api /projects item missing id or slug".into())
-                })?;
-                if seen.insert(p.slug.clone()) {
-                    slugs.push(p.slug);
-                }
-            }
-            if items.len() < PROJECT_PAGE_LIMIT
-                || reported_total.is_some_and(|total| slugs.len() >= total)
-            {
-                break;
-            }
-        }
-        if let Some(total) = reported_total {
-            if slugs.len() < total {
-                return Err(ReportError::Unavailable(format!(
-                    "domain_api paginated read returned {} of {} projects",
-                    slugs.len(),
-                    total
-                )));
-            }
-        }
 
         let mut project_languages: Vec<DomainProjectLanguageSnapshot> = stream::iter(slugs.iter())
             .map(|slug| async move {
@@ -417,6 +583,7 @@ impl DomainSource for HttpDomain {
             .into_iter()
             .collect::<Result<Vec<_>, _>>()?;
         project_languages.sort_by(|a, b| a.slug.cmp(&b.slug));
+        let source_observed_at = latest_observed_at(&project_languages);
 
         Ok(DomainAggregateInputs {
             projects_by_status,
@@ -424,6 +591,7 @@ impl DomainSource for HttpDomain {
             languages_distribution,
             project_count: slugs.len(),
             project_languages,
+            source_observed_at,
         })
     }
 }
@@ -519,5 +687,82 @@ mod tests {
             d.collaborators[0].github_username.as_deref(),
             Some("wilsonborba")
         );
+    }
+
+    #[test]
+    fn language_state_fidelity_rejects_malformed_and_preserves_valid_zero_byte_empty() {
+        let wrap = |ld: Value| json!({"typed_statistics": {"language_distribution": ld}});
+
+        // Valid available with observed_at
+        let avail = normalize_language_distribution(
+            "p1",
+            &wrap(json!({
+                "status": "available",
+                "total_bytes": 150,
+                "observed_at": "2026-12-02T09:00:00Z",
+                "items": [
+                    {"language": "Rust", "bytes": 100, "share_percent": 66.7},
+                    {"language": "Python", "bytes": 50, "share_percent": 33.3}
+                ]
+            })),
+        )
+        .unwrap();
+        assert_eq!(avail.status, "available");
+        assert_eq!(avail.total_bytes, Some(150));
+        assert_eq!(
+            avail.observed_at.as_deref(),
+            Some("2026-12-02T09:00:00+00:00")
+        );
+
+        // Valid empty carrying zero-byte rows per LanguageByteDistribution.from_bytes
+        let empty_zero = normalize_language_distribution(
+            "p2",
+            &wrap(json!({
+                "status": "empty",
+                "total_bytes": 0,
+                "observed_at": "2026-12-02T09:05:00Z",
+                "items": [{"language": "Rust", "bytes": 0, "share_percent": null}]
+            })),
+        )
+        .unwrap();
+        assert_eq!(empty_zero.status, "empty");
+        assert_eq!(empty_zero.total_bytes, Some(0));
+        assert_eq!(empty_zero.items.len(), 1);
+        assert_eq!(empty_zero.items[0].bytes, 0);
+
+        // Valid unavailable with explicit null total_bytes and empty items
+        let unavail = normalize_language_distribution(
+            "p3",
+            &wrap(json!({
+                "status": "unavailable",
+                "total_bytes": null,
+                "observed_at": null,
+                "items": []
+            })),
+        )
+        .unwrap();
+        assert_eq!(unavail.status, "unavailable");
+        assert_eq!(unavail.total_bytes, None);
+
+        // Reject missing/invalid status or broken denominator or contradictory bytes
+        for bad in [
+            json!({"total_bytes": null, "items": []}),
+            json!({"status": 123, "total_bytes": null, "items": []}),
+            json!({"status": "bogus", "total_bytes": null, "items": []}),
+            json!({"status": "unavailable", "total_bytes": 0, "items": []}),
+            json!({"status": "unavailable", "items": []}),
+            json!({"status": "unavailable", "total_bytes": null, "items": [{"language": "Rust", "bytes": 10}]}),
+            json!({"status": "empty", "total_bytes": "broken", "items": []}),
+            json!({"status": "empty", "items": []}),
+            json!({"status": "empty", "total_bytes": 0, "items": [{"language": "Rust", "bytes": 10}]}),
+            json!({"status": "available", "total_bytes": 10, "items": [{"language": "Rust", "bytes": 5}, {"language": "Rust", "bytes": 5}]}),
+            json!({"status": "available", "total_bytes": 10, "items": [{"language": "Rust", "bytes": 9}]}),
+            json!({"status": "available", "total_bytes": 10, "items": [{"language": "Rust", "bytes": 9223372036854775807i64}, {"language": "Go", "bytes": 1}]}),
+        ] {
+            assert!(
+                normalize_language_distribution("bad", &wrap(bad.clone())).is_err(),
+                "must reject malformed language_distribution: {bad}"
+            );
+        }
     }
 }
