@@ -1,0 +1,736 @@
+//! Coherent Domain + Wilson -> Reports `aggregate_snapshot` v1 collector, writer,
+//! scheduler integration, concurrency lock, and honest freshness diagnostics.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use tokio::sync::{watch, Mutex};
+use utoipa::ToSchema;
+
+use crate::core::config::Settings;
+use crate::core::error::ReportError;
+use crate::dal::domain_api::{DomainAggregateInputs, DomainSource};
+use crate::dal::wilson_api::{WilsonAggregateInputs, WilsonSource};
+use crate::dal::{catalog, schemas, LockState};
+use crate::domain::datasets::DatasetService;
+use crate::domain::ingest::{self, IngestRecord, IngestRequest, MAX_BATCH};
+
+pub const AGGREGATE_SCHEMA: &str = "aggregate_snapshot";
+pub const AGGREGATE_SCHEMA_VERSION: i64 = 1;
+const SAFE_JSON_INTEGER_MAX: i64 = (1i64 << 53) - 1;
+const LOCK_TTL_SECS: u64 = 120;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub struct AggregateRow {
+    pub metric: String,
+    pub group_key: String,
+    pub key: String,
+    pub availability: String,
+    pub value: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub denominator: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ToSchema)]
+pub struct AggregateSourceCounts {
+    pub domain_projects: usize,
+    pub domain_language_rows: usize,
+    pub wilson_skill_groups: usize,
+    pub wilson_visible_certifications: usize,
+    pub emitted_rows: usize,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AggregateSyncStatus {
+    pub enabled: bool,
+    pub project: Option<String>,
+    pub interval_minutes: u64,
+    pub running: bool,
+    pub last_attempt_at: Option<String>,
+    pub last_success_at: Option<String>,
+    pub source_observed_at: Option<String>,
+    pub last_status: String,
+    pub last_snapshot_id: Option<String>,
+    pub last_snapshot_order: Option<i64>,
+    pub last_lineage_digest: Option<String>,
+    pub last_source_counts: Option<AggregateSourceCounts>,
+    pub last_error: Option<String>,
+    pub stale: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum AggregateSyncResult {
+    Published {
+        snapshot_id: String,
+        snapshot_order: i64,
+        lineage_digest: String,
+        records_written: usize,
+        counts: AggregateSourceCounts,
+    },
+    Unchanged {
+        snapshot_id: Option<String>,
+        snapshot_order: Option<i64>,
+        lineage_digest: String,
+        counts: AggregateSourceCounts,
+    },
+    SkippedBusy {
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct SyncStatusRecord {
+    enabled: bool,
+    project: Option<String>,
+    interval_minutes: u64,
+    running: bool,
+    last_attempt_at: Option<String>,
+    last_success_at: Option<DateTime<Utc>>,
+    source_observed_at: Option<String>,
+    last_status: String,
+    last_snapshot_id: Option<String>,
+    last_snapshot_order: Option<i64>,
+    last_lineage_digest: Option<String>,
+    last_source_counts: Option<AggregateSourceCounts>,
+    last_error: Option<String>,
+}
+
+impl SyncStatusRecord {
+    fn from_settings(settings: &Settings) -> Self {
+        let project = if settings.aggregate_sync_project.trim().is_empty() {
+            None
+        } else {
+            Some(settings.aggregate_sync_project.trim().to_string())
+        };
+        Self {
+            enabled: settings.aggregate_sync_enabled,
+            project,
+            interval_minutes: settings.aggregate_sync_interval_minutes.max(1),
+            running: false,
+            last_attempt_at: None,
+            last_success_at: None,
+            source_observed_at: None,
+            last_status: "never_run".to_string(),
+            last_snapshot_id: None,
+            last_snapshot_order: None,
+            last_lineage_digest: None,
+            last_source_counts: None,
+            last_error: None,
+        }
+    }
+
+    fn snapshot(&self, now: DateTime<Utc>) -> AggregateSyncStatus {
+        let stale = match self.last_success_at {
+            None => true,
+            Some(last_ok) => {
+                self.last_status == "failed"
+                    || now.signed_duration_since(last_ok).num_seconds()
+                        > (self.interval_minutes as i64).saturating_mul(60)
+            }
+        };
+        AggregateSyncStatus {
+            enabled: self.enabled,
+            project: self.project.clone(),
+            interval_minutes: self.interval_minutes,
+            running: self.running,
+            last_attempt_at: self.last_attempt_at.clone(),
+            last_success_at: self.last_success_at.map(|ts| ts.to_rfc3339()),
+            source_observed_at: self.source_observed_at.clone(),
+            last_status: self.last_status.clone(),
+            last_snapshot_id: self.last_snapshot_id.clone(),
+            last_snapshot_order: self.last_snapshot_order,
+            last_lineage_digest: self.last_lineage_digest.clone(),
+            last_source_counts: self.last_source_counts.clone(),
+            last_error: self.last_error.clone(),
+            stale,
+        }
+    }
+}
+
+fn push_map_metric(
+    rows: &mut Vec<AggregateRow>,
+    metric: &str,
+    map: &BTreeMap<String, i64>,
+) -> Result<(), ReportError> {
+    for (raw_key, value) in map {
+        let key = raw_key.trim();
+        if key.is_empty() {
+            return Err(ReportError::BadRequest(format!(
+                "aggregate metric {metric} contains an empty category key"
+            )));
+        }
+        if *value < 0 {
+            return Err(ReportError::BadRequest(format!(
+                "aggregate metric {metric} has negative count for {key}"
+            )));
+        }
+        rows.push(AggregateRow {
+            metric: metric.to_string(),
+            group_key: String::new(),
+            key: key.to_string(),
+            availability: "available".to_string(),
+            value: *value,
+            denominator: None,
+        });
+    }
+    Ok(())
+}
+
+/// Validates and deterministically assembles Domain + Wilson inputs into `aggregate_snapshot` v1 rows.
+pub fn build_aggregate_snapshot_rows(
+    domain: &DomainAggregateInputs,
+    wilson: &WilsonAggregateInputs,
+) -> Result<(Vec<AggregateRow>, AggregateSourceCounts), ReportError> {
+    let mut rows = Vec::new();
+    push_map_metric(&mut rows, "projects_by_status", &domain.projects_by_status)?;
+    push_map_metric(
+        &mut rows,
+        "categories_distribution",
+        &domain.categories_distribution,
+    )?;
+    push_map_metric(
+        &mut rows,
+        "languages_distribution",
+        &domain.languages_distribution,
+    )?;
+
+    let mut seen_slugs = BTreeSet::new();
+    let mut domain_language_rows = 0usize;
+    for proj in &domain.project_languages {
+        let slug = proj.slug.trim();
+        if slug.is_empty() || !seen_slugs.insert(slug.to_string()) {
+            return Err(ReportError::BadRequest(format!(
+                "duplicate or empty Domain project slug '{}' in language breakdown",
+                proj.slug
+            )));
+        }
+        match proj.status.as_str() {
+            "unavailable" => {
+                if proj.total_bytes.is_some() || !proj.items.is_empty() {
+                    return Err(ReportError::BadRequest(format!(
+                        "unavailable language snapshot for '{slug}' must not carry bytes or denominator"
+                    )));
+                }
+                rows.push(AggregateRow {
+                    metric: "project_language_bytes".to_string(),
+                    group_key: slug.to_string(),
+                    key: String::new(),
+                    availability: "unavailable".to_string(),
+                    value: 0,
+                    denominator: None,
+                });
+                domain_language_rows += 1;
+            }
+            "empty" => {
+                if proj.total_bytes != Some(0) || !proj.items.is_empty() {
+                    return Err(ReportError::BadRequest(format!(
+                        "empty language snapshot for '{slug}' requires denominator=0 and no rows"
+                    )));
+                }
+                rows.push(AggregateRow {
+                    metric: "project_language_bytes".to_string(),
+                    group_key: slug.to_string(),
+                    key: String::new(),
+                    availability: "empty".to_string(),
+                    value: 0,
+                    denominator: Some(0),
+                });
+                domain_language_rows += 1;
+            }
+            "available" => {
+                let total_bytes = proj.total_bytes.filter(|b| *b > 0).ok_or_else(|| {
+                    ReportError::BadRequest(format!(
+                        "available language snapshot for '{slug}' requires positive denominator"
+                    ))
+                })?;
+                if proj.items.is_empty() {
+                    return Err(ReportError::BadRequest(format!(
+                        "available language snapshot for '{slug}' cannot have empty language rows"
+                    )));
+                }
+                let mut seen_langs = BTreeSet::new();
+                let mut sum_bytes = 0i64;
+                for item in &proj.items {
+                    let lang = item.language.trim();
+                    if lang.is_empty() || !seen_langs.insert(lang.to_string()) {
+                        return Err(ReportError::BadRequest(format!(
+                            "duplicate or empty language '{}' in '{slug}'",
+                            item.language
+                        )));
+                    }
+                    if item.bytes < 0 {
+                        return Err(ReportError::BadRequest(format!(
+                            "negative byte count in '{slug}' for '{lang}'"
+                        )));
+                    }
+                    sum_bytes = sum_bytes.checked_add(item.bytes).ok_or_else(|| {
+                        ReportError::BadRequest(format!("byte overflow in '{slug}'"))
+                    })?;
+                    rows.push(AggregateRow {
+                        metric: "project_language_bytes".to_string(),
+                        group_key: slug.to_string(),
+                        key: lang.to_string(),
+                        availability: "available".to_string(),
+                        value: item.bytes,
+                        denominator: Some(total_bytes),
+                    });
+                    domain_language_rows += 1;
+                }
+                if sum_bytes != total_bytes {
+                    return Err(ReportError::BadRequest(format!(
+                        "language byte sum ({sum_bytes}) does not equal denominator ({total_bytes}) for '{slug}'"
+                    )));
+                }
+            }
+            other => {
+                return Err(ReportError::BadRequest(format!(
+                    "unsupported language snapshot status '{other}' for '{slug}'"
+                )))
+            }
+        }
+    }
+
+    // Wilson skills: case-insensitive grouping preserving first display casing, matching wilson_borba_api.
+    let mut skills: BTreeMap<String, (String, i64)> = BTreeMap::new();
+    for group in &wilson.skill_groups {
+        for raw_name in &group.items {
+            let trimmed = raw_name.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let folded = trimmed.to_lowercase();
+            let entry = skills
+                .entry(folded)
+                .or_insert_with(|| (trimmed.to_string(), 0));
+            entry.1 += 1;
+        }
+    }
+    let mut skill_counts: BTreeMap<String, i64> = BTreeMap::new();
+    for (_folded, (label, count)) in skills {
+        skill_counts.insert(label, count);
+    }
+    push_map_metric(&mut rows, "skill_frequency", &skill_counts)?;
+
+    // Wilson visible certifications only: hidden records are excluded cleanly.
+    let mut issuers: BTreeMap<String, i64> = BTreeMap::new();
+    let mut cert_types: BTreeMap<String, i64> = BTreeMap::new();
+    let mut visible_certs = 0usize;
+    for cert in wilson.certifications.iter().filter(|c| c.is_visible) {
+        visible_certs += 1;
+        let issuer = cert
+            .issuer
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Other")
+            .to_string();
+        *issuers.entry(issuer).or_insert(0) += 1;
+
+        let ctype = cert
+            .group_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("others")
+            .to_string();
+        *cert_types.entry(ctype).or_insert(0) += 1;
+    }
+    push_map_metric(&mut rows, "issuer_counts", &issuers)?;
+    push_map_metric(&mut rows, "certification_type_counts", &cert_types)?;
+
+    rows.sort();
+    let counts = AggregateSourceCounts {
+        domain_projects: domain.project_count.max(domain.project_languages.len()),
+        domain_language_rows,
+        wilson_skill_groups: wilson.skill_groups.len(),
+        wilson_visible_certifications: visible_certs,
+        emitted_rows: rows.len(),
+    };
+    Ok((rows, counts))
+}
+
+pub fn snapshot_content_digest(rows: &[AggregateRow]) -> String {
+    let mut sorted = rows.to_vec();
+    sorted.sort();
+    let bytes = serde_json::to_vec(&sorted).unwrap_or_default();
+    hex::encode(Sha256::digest(bytes))
+}
+
+fn natural_record_key(snapshot_id: &str, metric: &str, group_key: &str, key: &str) -> String {
+    let raw = format!("{metric}\u{1f}{group_key}\u{1f}{key}");
+    let digest = hex::encode(Sha256::digest(raw.as_bytes()));
+    format!("v1:{snapshot_id}:{digest}")
+}
+
+fn to_ingest_record(
+    snapshot_id: &str,
+    snapshot_order: i64,
+    event_time: &str,
+    row: &AggregateRow,
+) -> IngestRecord {
+    let mut payload = json!({
+        "snapshot_id": snapshot_id,
+        "snapshot_order": snapshot_order,
+        "snapshot_complete": false,
+        "availability": row.availability,
+        "metric": row.metric,
+        "group_key": row.group_key,
+        "key": row.key,
+        "value": row.value,
+    });
+    if let Some(den) = row.denominator {
+        payload["denominator"] = json!(den);
+    }
+    IngestRecord {
+        idempotency_key: Some(natural_record_key(
+            snapshot_id,
+            &row.metric,
+            &row.group_key,
+            &row.key,
+        )),
+        event_time: Some(event_time.to_string()),
+        payload,
+    }
+}
+
+fn completion_marker(snapshot_id: &str, snapshot_order: i64, event_time: &str) -> IngestRecord {
+    IngestRecord {
+        idempotency_key: Some(format!("v1:{snapshot_id}:complete")),
+        event_time: Some(event_time.to_string()),
+        payload: json!({
+            "snapshot_id": snapshot_id,
+            "snapshot_order": snapshot_order,
+            "snapshot_complete": true,
+            "availability": "complete",
+            "metric": "snapshot",
+            "group_key": "",
+            "key": "",
+            "value": 0,
+        }),
+    }
+}
+
+fn find_latest_completed_digest(
+    records: &[crate::dal::RecordDoc],
+) -> Option<(i64, String, String)> {
+    let (order, snapshot_id) = records
+        .iter()
+        .filter(|doc| {
+            doc.payload
+                .get("snapshot_complete")
+                .and_then(Value::as_bool)
+                == Some(true)
+        })
+        .filter_map(|doc| {
+            let order = doc.payload.get("snapshot_order")?.as_i64()?;
+            let id = doc.payload.get("snapshot_id")?.as_str()?.to_string();
+            Some((order, id))
+        })
+        .max()?;
+
+    let mut latest_rows: Vec<AggregateRow> = records
+        .iter()
+        .filter(|doc| {
+            doc.payload
+                .get("snapshot_complete")
+                .and_then(Value::as_bool)
+                == Some(false)
+                && doc.payload.get("snapshot_order").and_then(Value::as_i64) == Some(order)
+                && doc.payload.get("snapshot_id").and_then(Value::as_str)
+                    == Some(snapshot_id.as_str())
+        })
+        .filter_map(|doc| {
+            Some(AggregateRow {
+                metric: doc.payload.get("metric")?.as_str()?.to_string(),
+                group_key: doc.payload.get("group_key")?.as_str()?.to_string(),
+                key: doc.payload.get("key")?.as_str()?.to_string(),
+                availability: doc.payload.get("availability")?.as_str()?.to_string(),
+                value: doc.payload.get("value")?.as_i64()?,
+                denominator: doc.payload.get("denominator").and_then(Value::as_i64),
+            })
+        })
+        .collect();
+    let digest = snapshot_content_digest(&mut latest_rows);
+    Some((order, snapshot_id, digest))
+}
+
+fn sanitize_error(err: &ReportError) -> String {
+    match err {
+        ReportError::Unavailable(msg) => format!("source_unavailable: {msg}"),
+        ReportError::Database(_) => "database_error".to_string(),
+        ReportError::NotFound(msg) => format!("not_found: {msg}"),
+        ReportError::BadRequest(msg) => format!("invalid_input: {msg}"),
+        ReportError::Validation { message, .. } => format!("schema_validation: {message}"),
+        ReportError::Conflict(msg) => format!("conflict: {msg}"),
+        ReportError::Unauthorized => "unauthorized".to_string(),
+        ReportError::Forbidden(_) => "forbidden".to_string(),
+        ReportError::Internal(_) => "internal_error".to_string(),
+    }
+}
+
+pub struct AggregateSyncService {
+    datasets: Arc<DatasetService>,
+    wilson: Arc<dyn WilsonSource>,
+    max_scan_rows: usize,
+    run_mutex: Mutex<()>,
+    status: RwLock<SyncStatusRecord>,
+}
+
+impl AggregateSyncService {
+    pub fn new(
+        datasets: Arc<DatasetService>,
+        wilson: Arc<dyn WilsonSource>,
+        settings: &Settings,
+    ) -> Self {
+        Self {
+            datasets,
+            wilson,
+            max_scan_rows: settings.max_scan_rows,
+            run_mutex: Mutex::new(()),
+            status: RwLock::new(SyncStatusRecord::from_settings(settings)),
+        }
+    }
+
+    pub fn status(&self) -> AggregateSyncStatus {
+        self.status.read().unwrap().snapshot(Utc::now())
+    }
+
+    /// Runs one serialized, distributed-locked Domain+Wilson aggregate snapshot cycle.
+    pub async fn sync_project(&self, project: &str) -> Result<AggregateSyncResult, ReportError> {
+        let project = project.trim();
+        if project.is_empty() {
+            return Err(ReportError::BadRequest(
+                "aggregate sync project slug cannot be empty".into(),
+            ));
+        }
+
+        let _in_process_guard = self.run_mutex.lock().await;
+        let lock_key = format!("aggregate_sync:{project}");
+        let lock_token = uuid::Uuid::new_v4().to_string();
+        if self
+            .datasets
+            .stores()
+            .cache
+            .try_lock(&lock_key, &lock_token, LOCK_TTL_SECS)
+            .await
+            == LockState::Busy
+        {
+            return Ok(AggregateSyncResult::SkippedBusy {
+                reason: "another aggregate sync worker holds the lock".to_string(),
+            });
+        }
+
+        let attempt_time = Utc::now().to_rfc3339();
+        {
+            let mut st = self.status.write().unwrap();
+            st.running = true;
+            st.project = Some(project.to_string());
+            st.last_attempt_at = Some(attempt_time);
+            st.last_status = "running".to_string();
+        }
+
+        let result = self.run_locked(project).await;
+        self.datasets
+            .stores()
+            .cache
+            .unlock(&lock_key, &lock_token)
+            .await;
+
+        let now = Utc::now();
+        {
+            let mut st = self.status.write().unwrap();
+            st.running = false;
+            match &result {
+                Ok(AggregateSyncResult::Published {
+                    snapshot_id,
+                    snapshot_order,
+                    lineage_digest,
+                    counts,
+                    ..
+                }) => {
+                    st.last_success_at = Some(now);
+                    st.source_observed_at = Some(now.to_rfc3339());
+                    st.last_status = "succeeded".to_string();
+                    st.last_snapshot_id = Some(snapshot_id.clone());
+                    st.last_snapshot_order = Some(*snapshot_order);
+                    st.last_lineage_digest = Some(lineage_digest.clone());
+                    st.last_source_counts = Some(counts.clone());
+                    st.last_error = None;
+                }
+                Ok(AggregateSyncResult::Unchanged {
+                    snapshot_id,
+                    snapshot_order,
+                    lineage_digest,
+                    counts,
+                }) => {
+                    st.last_success_at = Some(now);
+                    st.source_observed_at = Some(now.to_rfc3339());
+                    st.last_status = "unchanged".to_string();
+                    if snapshot_id.is_some() {
+                        st.last_snapshot_id = snapshot_id.clone();
+                    }
+                    if snapshot_order.is_some() {
+                        st.last_snapshot_order = *snapshot_order;
+                    }
+                    st.last_lineage_digest = Some(lineage_digest.clone());
+                    st.last_source_counts = Some(counts.clone());
+                    st.last_error = None;
+                }
+                Ok(AggregateSyncResult::SkippedBusy { .. }) => {
+                    st.last_status = "skipped_busy".to_string();
+                }
+                Err(err) => {
+                    st.last_status = "failed".to_string();
+                    st.last_error = Some(sanitize_error(err));
+                }
+            }
+        }
+        result
+    }
+
+    async fn run_locked(&self, project: &str) -> Result<AggregateSyncResult, ReportError> {
+        // Preflight target project and published schema v1 before fetching external sources.
+        let db = &self.datasets.stores().db;
+        catalog::active_project(db, project).await?;
+        let schema = schemas::get(db, project, AGGREGATE_SCHEMA, AGGREGATE_SCHEMA_VERSION)
+            .await?
+            .ok_or_else(|| {
+                ReportError::not_found(format!(
+                    "schema {project}:{AGGREGATE_SCHEMA} v{AGGREGATE_SCHEMA_VERSION}"
+                ))
+            })?;
+        if schema.status != "published" {
+            return Err(ReportError::Conflict(format!(
+                "schema {project}:{AGGREGATE_SCHEMA} v{AGGREGATE_SCHEMA_VERSION} is {}, expected published",
+                schema.status
+            )));
+        }
+
+        // Gather both upstream producers concurrently and validate all records before any write.
+        let (domain_res, wilson_res) = tokio::join!(
+            self.datasets.stores().domain.aggregate_inputs(),
+            self.wilson.aggregate_inputs(),
+        );
+        let domain_inputs = domain_res?;
+        let wilson_inputs = wilson_res?;
+        let (rows, counts) = build_aggregate_snapshot_rows(&domain_inputs, &wilson_inputs)?;
+        let digest = snapshot_content_digest(&rows);
+
+        let existing = self
+            .datasets
+            .stores()
+            .docs
+            .load_records(project, AGGREGATE_SCHEMA, self.max_scan_rows)
+            .await?;
+        let latest = find_latest_completed_digest(&existing);
+        if let Some((order, id, existing_digest)) = &latest {
+            if existing_digest == &digest {
+                return Ok(AggregateSyncResult::Unchanged {
+                    snapshot_id: Some(id.clone()),
+                    snapshot_order: Some(*order),
+                    lineage_digest: digest,
+                    counts,
+                });
+            }
+        }
+
+        let now = Utc::now();
+        let event_time = now.to_rfc3339();
+        let micros = now.timestamp_micros().clamp(1, SAFE_JSON_INTEGER_MAX);
+        let next_order = latest
+            .as_ref()
+            .map_or(micros, |(prev_order, _, _)| micros.max(prev_order + 1));
+        if next_order > SAFE_JSON_INTEGER_MAX {
+            return Err(ReportError::Internal(
+                "aggregate snapshot order exceeded safe integer range".into(),
+            ));
+        }
+        let snapshot_id = format!("agg-{next_order}-{}", &digest[..12]);
+
+        let data_records: Vec<IngestRecord> = rows
+            .iter()
+            .map(|r| to_ingest_record(&snapshot_id, next_order, &event_time, r))
+            .collect();
+
+        let mut created_total = 0usize;
+        for chunk in data_records.chunks(MAX_BATCH) {
+            let outcome = ingest::ingest(
+                &self.datasets,
+                project,
+                AGGREGATE_SCHEMA,
+                IngestRequest {
+                    project: Some(project.to_string()),
+                    schema_name: Some(AGGREGATE_SCHEMA.to_string()),
+                    schema_version: AGGREGATE_SCHEMA_VERSION,
+                    records: chunk.to_vec(),
+                },
+                None,
+            )
+            .await?;
+            created_total += outcome.outcome.created;
+        }
+
+        // Write completion marker strictly last: partial batch failures leave prior generation active.
+        let marker_outcome = ingest::ingest(
+            &self.datasets,
+            project,
+            AGGREGATE_SCHEMA,
+            IngestRequest {
+                project: Some(project.to_string()),
+                schema_name: Some(AGGREGATE_SCHEMA.to_string()),
+                schema_version: AGGREGATE_SCHEMA_VERSION,
+                records: vec![completion_marker(&snapshot_id, next_order, &event_time)],
+            },
+            None,
+        )
+        .await?;
+        created_total += marker_outcome.outcome.created;
+
+        Ok(AggregateSyncResult::Published {
+            snapshot_id,
+            snapshot_order: next_order,
+            lineage_digest: digest,
+            records_written: created_total,
+            counts,
+        })
+    }
+}
+
+/// Spawns the bounded periodic Domain+Wilson snapshot loop when enabled in Settings.
+pub fn spawn_scheduler(
+    sync: Arc<AggregateSyncService>,
+    project: String,
+    interval_minutes: u64,
+    mut shutdown: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    let interval_secs = interval_minutes.max(1).saturating_mul(60);
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
+        loop {
+            tokio::select! {
+                biased;
+                _ = shutdown.changed() => {
+                    if *shutdown.borrow() {
+                        tracing::info!(project = %project, "aggregate sync scheduler stopping gracefully");
+                        break;
+                    }
+                }
+                _ = ticker.tick() => {
+                    if *shutdown.borrow() {
+                        break;
+                    }
+                    match sync.sync_project(&project).await {
+                        Ok(res) => tracing::info!(project = %project, result = ?res, "aggregate sync tick finished"),
+                        Err(err) => tracing::warn!(project = %project, error = %err, "aggregate sync tick failed; preserving last good snapshot"),
+                    }
+                }
+            }
+        }
+    })
+}

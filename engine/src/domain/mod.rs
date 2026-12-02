@@ -1,3 +1,4 @@
+pub mod aggregate_sync;
 pub mod auth;
 pub mod calculations;
 pub mod catalog;
