@@ -14,7 +14,7 @@ use utoipa::ToSchema;
 
 use crate::core::config::Settings;
 use crate::core::error::ReportError;
-use crate::dal::domain_api::{DomainAggregateInputs, DomainSource};
+use crate::dal::domain_api::DomainAggregateInputs;
 use crate::dal::wilson_api::{WilsonAggregateInputs, WilsonSource};
 use crate::dal::{catalog, schemas, LockState};
 use crate::domain::datasets::DatasetService;
