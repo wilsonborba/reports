@@ -1206,8 +1206,11 @@ async fn project_admin_status_is_isolated_between_projects() {
 
 #[tokio::test]
 async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     struct SlowDomain {
         entered_tx: Arc<tokio::sync::watch::Sender<bool>>,
+        aborted_on_drop: Arc<AtomicBool>,
     }
     #[async_trait::async_trait]
     impl DomainSource for SlowDomain {
@@ -1227,8 +1230,24 @@ async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
         async fn aggregate_inputs(
             &self,
         ) -> Result<DomainAggregateInputs, reports::core::error::ReportError> {
+            struct CancelGuard {
+                completed: bool,
+                aborted: Arc<AtomicBool>,
+            }
+            impl Drop for CancelGuard {
+                fn drop(&mut self) {
+                    if !self.completed {
+                        self.aborted.store(true, Ordering::SeqCst);
+                    }
+                }
+            }
+            let mut guard = CancelGuard {
+                completed: false,
+                aborted: self.aborted_on_drop.clone(),
+            };
             let _ = self.entered_tx.send(true);
             tokio::time::sleep(Duration::from_secs(30)).await;
+            guard.completed = true;
             Ok(DomainAggregateInputs::default())
         }
     }
@@ -1242,12 +1261,14 @@ async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
     let wilson = Arc::new(StaticWilson::default());
     *wilson.inputs.lock().unwrap() = Some(sample_wilson_inputs());
     let (entered_tx, mut entered_rx) = tokio::sync::watch::channel(false);
+    let sched_aborted = Arc::new(AtomicBool::new(false));
     let stores = Stores {
         db: db.clone(),
         docs: docs.clone(),
         cache: cache.clone(),
         domain: Arc::new(SlowDomain {
             entered_tx: Arc::new(entered_tx),
+            aborted_on_drop: sched_aborted.clone(),
         }),
     };
     let settings = Settings {
@@ -1291,6 +1312,10 @@ async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
         .expect("scheduler serve_listener_until must finish promptly after shutdown signal")
         .unwrap()
         .unwrap();
+    assert!(
+        sched_aborted.load(Ordering::SeqCst),
+        "scheduler SlowDomain::aggregate_inputs future must be cancelled mid-flight by shutdown"
+    );
     assert_eq!(
         cache
             .try_lock(&format!("aggregate_sync:{PROJECT}"), "probe-a", 10)
@@ -1308,14 +1333,16 @@ async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
         0
     );
 
-    // Phase B: Active HTTP sync enters SlowDomain::aggregate_inputs and returns 503 cancelled promptly at signal onset.
+    // Phase B: Active HTTP sync enters SlowDomain::aggregate_inputs and returns redacted 503 contract promptly at signal onset.
     let (http_entered_tx, mut http_entered_rx) = tokio::sync::watch::channel(false);
+    let http_aborted = Arc::new(AtomicBool::new(false));
     let stores_http = Stores {
-        db,
+        db: db.clone(),
         docs: docs.clone(),
         cache: cache.clone(),
         domain: Arc::new(SlowDomain {
             entered_tx: Arc::new(http_entered_tx),
+            aborted_on_drop: http_aborted.clone(),
         }),
     };
     let mut http_settings = settings;
@@ -1327,8 +1354,8 @@ async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
 
     let server_task2 = tokio::spawn(serve_listener_until(
         stores_http,
-        http_settings,
-        wilson,
+        http_settings.clone(),
+        wilson.clone(),
         listener2,
         async move {
             notify_sig2.notified().await;
@@ -1362,16 +1389,21 @@ async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
         .expect("HTTP sync must return a complete HTTP response before closing");
     assert_eq!(http_resp.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
     let err_body = http_resp.text().await.unwrap();
-    assert!(
-        err_body.contains("cancelled"),
-        "expected cancelled error response, got: {err_body}"
-    );
+    let err_json: Value = serde_json::from_str(&err_body)
+        .unwrap_or_else(|e| panic!("expected JSON 503 error response, got {err_body}: {e}"));
+    assert_eq!(err_json["status"], 503);
+    assert_eq!(err_json["code"], "storage_unavailable");
+    assert_eq!(err_json["error"], "A storage service is unavailable");
 
     tokio::time::timeout(Duration::from_secs(3), server_task2)
         .await
         .expect("serve_listener_until must finish promptly after HTTP drain")
         .unwrap()
         .unwrap();
+    assert!(
+        http_aborted.load(Ordering::SeqCst),
+        "HTTP SlowDomain::aggregate_inputs future must be cancelled mid-flight by shutdown"
+    );
     assert_eq!(
         cache
             .try_lock(&format!("aggregate_sync:{PROJECT}"), "probe-b", 10)
@@ -1380,6 +1412,85 @@ async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
     );
     cache
         .unlock(&format!("aggregate_sync:{PROJECT}"), "probe-b")
+        .await;
+    assert_eq!(
+        docs.load_records(PROJECT, AGGREGATE_SCHEMA, 100)
+            .await
+            .unwrap()
+            .len(),
+        0
+    );
+
+    // Phase C: Inspect internal per-project settlement status for an active HTTP sync cancelled by shutdown.
+    let (c_entered_tx, mut c_entered_rx) = tokio::sync::watch::channel(false);
+    let c_aborted = Arc::new(AtomicBool::new(false));
+    let stores_c = Stores {
+        db,
+        docs: docs.clone(),
+        cache: cache.clone(),
+        domain: Arc::new(SlowDomain {
+            entered_tx: Arc::new(c_entered_tx),
+            aborted_on_drop: c_aborted.clone(),
+        }),
+    };
+    let shutdown_c_tx = Arc::new(tokio::sync::watch::channel(false).0);
+    let cancel_state = AppState::new_with_wilson_and_shutdown(
+        stores_c,
+        &http_settings,
+        wilson,
+        shutdown_c_tx.clone(),
+    );
+    let app_c = router(cancel_state.clone());
+    let req_c = axum::http::Request::builder()
+        .method("POST")
+        .uri(format!("/projects/{PROJECT}/admin/aggregates/sync"))
+        .header("x-reports-service-key", SERVICE_KEY)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let http_c_task = tokio::spawn(async move { app_c.oneshot(req_c).await.unwrap() });
+
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !*c_entered_rx.borrow() {
+            c_entered_rx.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("HTTP sync must enter SlowDomain before shutdown settlement check");
+    let _ = shutdown_c_tx.send(true);
+
+    let resp_c = tokio::time::timeout(Duration::from_secs(3), http_c_task)
+        .await
+        .expect("in-flight cancelled HTTP sync must settle promptly")
+        .unwrap();
+    assert_eq!(resp_c.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let bytes_c = axum::body::to_bytes(resp_c.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    let json_c: Value = serde_json::from_slice(&bytes_c)
+        .unwrap_or_else(|e| panic!("expected JSON 503 error body: {e}"));
+    assert_eq!(json_c["status"], 503);
+    assert_eq!(json_c["code"], "storage_unavailable");
+    assert_eq!(json_c["error"], "A storage service is unavailable");
+    assert!(
+        c_aborted.load(Ordering::SeqCst),
+        "Phase C SlowDomain::aggregate_inputs future must be cancelled mid-flight by shutdown"
+    );
+
+    let settled = cancel_state.aggregate_sync.status_for_project(PROJECT);
+    assert!(!settled.running);
+    assert_eq!(settled.last_status, "failed");
+    assert_eq!(
+        settled.last_error.as_deref(),
+        Some("source_unavailable: aggregate sync cancelled during shutdown")
+    );
+    assert_eq!(
+        cache
+            .try_lock(&format!("aggregate_sync:{PROJECT}"), "probe-c", 10)
+            .await,
+        LockState::Acquired
+    );
+    cache
+        .unlock(&format!("aggregate_sync:{PROJECT}"), "probe-c")
         .await;
     assert_eq!(
         docs.load_records(PROJECT, AGGREGATE_SCHEMA, 100)
