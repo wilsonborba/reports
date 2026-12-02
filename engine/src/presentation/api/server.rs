@@ -27,6 +27,8 @@ pub struct AppState {
     pub aggregate_sync: Arc<AggregateSyncService>,
     pub keys: ServiceKeyRing,
     pub settings: Settings,
+    pub shutdown_tx: Arc<tokio::sync::watch::Sender<bool>>,
+    pub shutdown: tokio::sync::watch::Receiver<bool>,
 }
 
 impl AppState {
@@ -46,12 +48,23 @@ impl AppState {
         settings: &Settings,
         wilson: Arc<dyn WilsonSource>,
     ) -> Arc<Self> {
+        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        Self::new_with_wilson_and_shutdown(stores, settings, wilson, Arc::new(shutdown_tx))
+    }
+
+    pub fn new_with_wilson_and_shutdown(
+        stores: Stores,
+        settings: &Settings,
+        wilson: Arc<dyn WilsonSource>,
+        shutdown_tx: Arc<tokio::sync::watch::Sender<bool>>,
+    ) -> Arc<Self> {
         let datasets = Arc::new(DatasetService::new(stores.clone(), settings));
         let aggregate_sync = Arc::new(AggregateSyncService::new(
             datasets.clone(),
             wilson.clone(),
             settings,
         ));
+        let shutdown = shutdown_tx.subscribe();
         Arc::new(Self {
             datasets,
             wilson,
@@ -59,6 +72,8 @@ impl AppState {
             keys: ServiceKeyRing::new(&settings.service_api_key, &settings.api_keys),
             settings: settings.clone(),
             stores,
+            shutdown_tx,
+            shutdown,
         })
     }
 }
@@ -310,19 +325,46 @@ pub async fn production_stores(settings: &Settings) -> Result<Stores, ReportErro
     })
 }
 
-pub async fn run_server(settings: Settings) -> anyhow::Result<()> {
-    if settings.is_production() && settings.service_api_key.is_empty() {
-        anyhow::bail!(
-            "REPORTS_SERVICE_API_KEY is required when APP_ENV is '{}'",
-            settings.environment
-        );
+#[cfg(unix)]
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
     }
-    let stores = production_stores(&settings)
-        .await
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-    let state = AppState::new(stores, &settings);
+}
+
+#[cfg(not(unix))]
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+/// Serves on an already-bound listener, broadcasts shutdown at signal onset, and joins the scheduler on every exit path.
+pub async fn serve_listener_until<F>(
+    stores: Stores,
+    settings: Settings,
+    wilson: Arc<dyn WilsonSource>,
+    listener: tokio::net::TcpListener,
+    signal: F,
+) -> anyhow::Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let shutdown_tx = Arc::new(tokio::sync::watch::channel(false).0);
+    let state =
+        AppState::new_with_wilson_and_shutdown(stores, &settings, wilson, shutdown_tx.clone());
     tracing::info!("service keys: {}", state.keys.names().join(", "));
-    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+
     let sync_handle =
         if settings.aggregate_sync_enabled && !settings.aggregate_sync_project.trim().is_empty() {
             tracing::info!(
@@ -334,22 +376,52 @@ pub async fn run_server(settings: Settings) -> anyhow::Result<()> {
                 state.aggregate_sync.clone(),
                 settings.aggregate_sync_project.trim().to_string(),
                 settings.aggregate_sync_interval_minutes,
-                shutdown_rx,
+                shutdown_tx.subscribe(),
             ))
         } else {
             None
         };
-    let addr: SocketAddr = format!("{}:{}", settings.server_host, settings.server_port).parse()?;
-    tracing::info!("Reports engine listening on http://{addr} (OpenAPI at /openapi.json)");
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+
+    let tx_on_signal = shutdown_tx.clone();
+    let graceful_signal = async move {
+        signal.await;
+        tracing::info!("shutdown signal received; cancelling active aggregate sync work");
+        let _ = tx_on_signal.send(true);
+    };
+
+    let serve_res = axum::serve(listener, router(state))
+        .with_graceful_shutdown(graceful_signal)
+        .await;
+
+    // Guarantee cooperative shutdown broadcast and scheduler join on every exit path (normal or error).
     let _ = shutdown_tx.send(true);
     if let Some(handle) = sync_handle {
         let _ = handle.await;
     }
+    serve_res?;
     Ok(())
+}
+
+pub async fn run_server(settings: Settings) -> anyhow::Result<()> {
+    if settings.is_production() && settings.service_api_key.is_empty() {
+        anyhow::bail!(
+            "REPORTS_SERVICE_API_KEY is required when APP_ENV is '{}'",
+            settings.environment
+        );
+    }
+    let stores = production_stores(&settings)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let addr: SocketAddr = format!("{}:{}", settings.server_host, settings.server_port).parse()?;
+    // Bind the listening socket before starting the background scheduler so bind failure never leaves a scheduler task.
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    tracing::info!("Reports engine listening on http://{addr} (OpenAPI at /openapi.json)");
+    let wilson: Arc<dyn WilsonSource> = Arc::new(
+        HttpWilson::new(
+            &settings.wilson_api_url,
+            std::time::Duration::from_millis(settings.aggregate_source_timeout_ms),
+        )
+        .map_err(|e| anyhow::anyhow!("{e}"))?,
+    );
+    serve_listener_until(stores, settings, wilson, listener, shutdown_signal()).await
 }

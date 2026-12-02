@@ -26,7 +26,7 @@ use reports::dal::{CacheStore, DocumentStore, LockState, Stores};
 use reports::domain::aggregate_sync::{
     build_aggregate_snapshot_rows, spawn_scheduler, AggregateSyncResult, AGGREGATE_SCHEMA,
 };
-use reports::presentation::api::server::{router, AppState};
+use reports::presentation::api::server::{router, serve_listener_until, AppState};
 
 use common::*;
 
@@ -1115,4 +1115,204 @@ async fn metric_identity_coverage_and_redacted_error_truth() {
     assert!(!err_msg.contains("supersecret"), "{err_msg}");
     assert!(!err_msg.contains("token=abc"), "{err_msg}");
     assert!(err_msg.contains("redacted_detail"), "{err_msg}");
+}
+
+#[tokio::test]
+async fn project_admin_status_is_isolated_between_projects() {
+    let domain = Arc::new(StaticDomain::default());
+    let wilson = Arc::new(StaticWilson::default());
+    *domain.aggregates.lock().unwrap() = Some(sample_domain_inputs(600, 400));
+    *wilson.inputs.lock().unwrap() = Some(sample_wilson_inputs());
+    let (_dir, _db, _docs, cache, state, app) = build_harness(domain.clone(), wilson.clone()).await;
+
+    // Complete a run on project B (`domain`).
+    let b_res = state.aggregate_sync.sync_project(PROJECT).await.unwrap();
+    assert!(matches!(b_res, AggregateSyncResult::Published { .. }));
+
+    // Provision project A (`proj-a`) and make ALICE admin ONLY of `proj-a`.
+    for (method, uri, body) in [
+        (
+            "PUT",
+            "/projects/proj-a/admin/project",
+            json!({"name": {"en": "Proj A"}}),
+        ),
+        (
+            "PUT",
+            &format!("/projects/proj-a/admin/roles/{ALICE}"),
+            json!({"is_project_admin": true}),
+        ),
+    ] {
+        let req = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("x-reports-service-key", SERVICE_KEY)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    // Hold lock on `proj-a` externally and call A's sync endpoint as A-only admin ALICE.
+    assert_eq!(
+        cache.try_lock("aggregate_sync:proj-a", "other", 60).await,
+        LockState::Acquired
+    );
+    let req = axum::http::Request::builder()
+        .method("POST")
+        .uri("/projects/proj-a/admin/aggregates/sync")
+        .header("x-uuid", ALICE)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(
+        &axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(body["outcome"], json!("skipped_busy"));
+    assert_eq!(body["status"]["project"], json!("proj-a"));
+    assert_eq!(body["status"]["last_status"], json!("skipped_busy"));
+    assert_eq!(body["status"]["last_snapshot_id"], Value::Null);
+    assert_eq!(body["status"]["last_snapshot_order"], Value::Null);
+    assert_eq!(body["status"]["last_lineage_digest"], Value::Null);
+    assert_eq!(body["status"]["last_source_counts"], Value::Null);
+    assert_eq!(body["status"]["last_success_at"], Value::Null);
+    assert_eq!(body["status"]["source_observed_at"], Value::Null);
+    cache.unlock("aggregate_sync:proj-a", "other").await;
+
+    // Failed A run also must never inherit project B's last snapshot/lineage/counts.
+    *wilson.inputs.lock().unwrap() = None;
+    let fail_req = axum::http::Request::builder()
+        .method("POST")
+        .uri("/projects/proj-a/admin/aggregates/sync")
+        .header("x-uuid", ALICE)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let fail_resp = app.clone().oneshot(fail_req).await.unwrap();
+    assert_eq!(fail_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let a_status = state.aggregate_sync.status_for_project("proj-a");
+    assert_eq!(a_status.project.as_deref(), Some("proj-a"));
+    assert_eq!(a_status.last_status, "failed");
+    assert!(a_status.last_snapshot_id.is_none());
+    assert!(a_status.last_source_counts.is_none());
+
+    // Super-admin operations endpoint rejects A-only admin ALICE cleanly.
+    let (ops_status, _) = get_json(&app, "/admin/operations", &[("x-uuid", ALICE)]).await;
+    assert_eq!(ops_status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
+    struct SlowDomain;
+    #[async_trait::async_trait]
+    impl DomainSource for SlowDomain {
+        async fn list_projects(
+            &self,
+        ) -> Result<Vec<reports::dal::domain_api::DomainProject>, reports::core::error::ReportError>
+        {
+            Ok(vec![])
+        }
+        async fn project_detail(
+            &self,
+            _slug: &str,
+        ) -> Result<reports::dal::domain_api::DomainProjectDetail, reports::core::error::ReportError>
+        {
+            Ok(Default::default())
+        }
+        async fn aggregate_inputs(
+            &self,
+        ) -> Result<DomainAggregateInputs, reports::core::error::ReportError> {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            Ok(DomainAggregateInputs::default())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}?mode=rwc", dir.path().join("r.db").display());
+    let db = Arc::new(reports::dal::Db::connect(&url).unwrap());
+    db.create_sqlite_test_schema().await.unwrap();
+    let docs = Arc::new(reports::dal::MemoryDocuments::default());
+    let cache = Arc::new(reports::dal::MemoryCache::default());
+    let wilson = Arc::new(StaticWilson::default());
+    *wilson.inputs.lock().unwrap() = Some(sample_wilson_inputs());
+    let stores = Stores {
+        db: db.clone(),
+        docs: docs.clone(),
+        cache: cache.clone(),
+        domain: Arc::new(SlowDomain),
+    };
+    let settings = Settings {
+        environment: "test".into(),
+        service_api_key: SERVICE_KEY.into(),
+        aggregate_sync_enabled: true,
+        aggregate_sync_project: PROJECT.into(),
+        aggregate_sync_run_timeout_secs: 60,
+        ..Settings::default()
+    };
+
+    // Provision project and published schema so active sync reaches SlowDomain.
+    let setup_state = AppState::new_with_wilson(stores.clone(), &settings, wilson.clone());
+    setup_real_aggregate_catalog(&router(setup_state.clone()), &setup_state).await;
+    drop(setup_state);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let notify = Arc::new(tokio::sync::Notify::new());
+    let notify_sig = notify.clone();
+
+    let server_task = tokio::spawn(serve_listener_until(
+        stores,
+        settings,
+        wilson,
+        listener,
+        async move {
+            notify_sig.notified().await;
+        },
+    ));
+
+    // Fire an active HTTP sync request alongside the running background scheduler.
+    let client = reqwest::Client::new();
+    let http_task = tokio::spawn(async move {
+        client
+            .post(format!(
+                "http://{addr}/projects/{PROJECT}/admin/aggregates/sync"
+            ))
+            .header("x-reports-service-key", SERVICE_KEY)
+            .send()
+            .await
+    });
+
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    notify.notify_one();
+
+    // Both server/scheduler shutdown and active HTTP request must unwind promptly at signal onset.
+    tokio::time::timeout(Duration::from_secs(3), server_task)
+        .await
+        .expect("serve_listener_until must finish promptly after shutdown signal")
+        .unwrap()
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(3), http_task)
+        .await
+        .expect("in-flight HTTP sync must drain promptly after signal onset")
+        .unwrap();
+
+    assert_eq!(
+        cache
+            .try_lock(&format!("aggregate_sync:{PROJECT}"), "probe", 10)
+            .await,
+        LockState::Acquired
+    );
+    cache
+        .unlock(&format!("aggregate_sync:{PROJECT}"), "probe")
+        .await;
+    assert_eq!(
+        docs.load_records(PROJECT, AGGREGATE_SCHEMA, 100)
+            .await
+            .unwrap()
+            .len(),
+        0
+    );
 }
