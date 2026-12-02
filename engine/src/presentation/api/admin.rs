@@ -1181,10 +1181,14 @@ pub async fn sync_project_aggregates(
     Path(project): Path<String>,
 ) -> Result<Response, ReportError> {
     require_admin(&scope, &project)?;
-    let result = state.aggregate_sync.sync_project(&project).await?;
+    let mut shutdown = state.shutdown.clone();
+    let result = state
+        .aggregate_sync
+        .sync_project_until(&project, &mut shutdown)
+        .await?;
     Ok(private(AggregateSyncResponse {
         result,
-        status: state.aggregate_sync.status(),
+        status: state.aggregate_sync.status_for_project(&project),
     }))
 }
 

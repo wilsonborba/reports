@@ -562,13 +562,15 @@ impl Drop for AbortOnDrop {
 
 struct SyncRunGuard<'a> {
     service: &'a AggregateSyncService,
+    project: String,
     settled: bool,
 }
 
 impl<'a> SyncRunGuard<'a> {
-    fn new(service: &'a AggregateSyncService) -> Self {
+    fn new(service: &'a AggregateSyncService, project: &str) -> Self {
         Self {
             service,
+            project: project.to_string(),
             settled: false,
         }
     }
@@ -581,13 +583,41 @@ impl<'a> SyncRunGuard<'a> {
 impl Drop for SyncRunGuard<'_> {
     fn drop(&mut self) {
         if !self.settled {
-            let mut st = self.service.status.write().unwrap();
-            st.running = false;
-            if st.last_status == "running" {
-                st.last_status = "failed".to_string();
-                st.last_error =
+            let mut map = self.service.project_statuses.write().unwrap();
+            let entry = map.entry(self.project.clone()).or_insert_with(|| {
+                SyncStatusRecord::initial_for_project(
+                    self.service.enabled,
+                    Some(self.project.clone()),
+                    self.service.interval_minutes,
+                )
+            });
+            entry.running = false;
+            if entry.last_status == "running" {
+                entry.last_status = "failed".to_string();
+                entry.last_error =
                     Some("cancelled: aggregate sync interrupted before settlement".into());
             }
+            *self.service.status.write().unwrap() = entry.clone();
+        }
+    }
+}
+
+impl SyncStatusRecord {
+    fn initial_for_project(enabled: bool, project: Option<String>, interval_minutes: u64) -> Self {
+        Self {
+            enabled,
+            project,
+            interval_minutes: interval_minutes.max(1),
+            running: false,
+            last_attempt_at: None,
+            last_success_at: None,
+            source_observed_at: None,
+            last_status: "never_run".to_string(),
+            last_snapshot_id: None,
+            last_snapshot_order: None,
+            last_lineage_digest: None,
+            last_source_counts: None,
+            last_error: None,
         }
     }
 }
@@ -614,10 +644,13 @@ async fn wait_shutdown(shutdown: Option<&mut watch::Receiver<bool>>) {
 pub struct AggregateSyncService {
     datasets: Arc<DatasetService>,
     wilson: Arc<dyn WilsonSource>,
+    enabled: bool,
+    interval_minutes: u64,
     max_scan_rows: usize,
     run_timeout: Duration,
     lock_ttl_secs: u64,
     run_mutex: Mutex<()>,
+    project_statuses: RwLock<BTreeMap<String, SyncStatusRecord>>,
     status: RwLock<SyncStatusRecord>,
 }
 
@@ -630,10 +663,13 @@ impl AggregateSyncService {
         Self {
             datasets,
             wilson,
+            enabled: settings.aggregate_sync_enabled,
+            interval_minutes: settings.aggregate_sync_interval_minutes.max(1),
             max_scan_rows: settings.max_scan_rows,
             run_timeout: Duration::from_secs(settings.aggregate_sync_run_timeout_secs.max(1)),
             lock_ttl_secs: LOCK_TTL_SECS,
             run_mutex: Mutex::new(()),
+            project_statuses: RwLock::new(BTreeMap::new()),
             status: RwLock::new(SyncStatusRecord::from_settings(settings)),
         }
     }
@@ -644,8 +680,47 @@ impl AggregateSyncService {
         self
     }
 
+    /// Global engine sync status (for super-admin operations telemetry).
     pub fn status(&self) -> AggregateSyncStatus {
         self.status.read().unwrap().snapshot(Utc::now())
+    }
+
+    /// Strictly isolated status for a single project (never leaks another project's history).
+    pub fn status_for_project(&self, project: &str) -> AggregateSyncStatus {
+        let project = project.trim();
+        let now = Utc::now();
+        self.project_statuses
+            .read()
+            .unwrap()
+            .get(project)
+            .map(|st| st.snapshot(now))
+            .unwrap_or_else(|| {
+                SyncStatusRecord::initial_for_project(
+                    self.enabled,
+                    Some(project.to_string()),
+                    self.interval_minutes,
+                )
+                .snapshot(now)
+            })
+    }
+
+    fn update_project_status<F>(&self, project: &str, f: F)
+    where
+        F: FnOnce(&mut SyncStatusRecord),
+    {
+        let snapshot = {
+            let mut map = self.project_statuses.write().unwrap();
+            let entry = map.entry(project.to_string()).or_insert_with(|| {
+                SyncStatusRecord::initial_for_project(
+                    self.enabled,
+                    Some(project.to_string()),
+                    self.interval_minutes,
+                )
+            });
+            f(entry);
+            entry.clone()
+        };
+        *self.status.write().unwrap() = snapshot;
     }
 
     async fn ensure_lock_owned(&self, lock_key: &str, lock_token: &str) -> Result<(), ReportError> {
@@ -692,9 +767,14 @@ impl AggregateSyncService {
             ));
         }
         if shutdown_requested(shutdown.as_deref()) {
-            return Err(ReportError::Unavailable(
-                "aggregate sync cancelled during shutdown".into(),
-            ));
+            let err = ReportError::Unavailable("aggregate sync cancelled during shutdown".into());
+            self.update_project_status(project, |st| {
+                st.running = false;
+                st.last_attempt_at = Some(Utc::now().to_rfc3339());
+                st.last_status = "failed".to_string();
+                st.last_error = Some(sanitize_error(&err));
+            });
+            return Err(err);
         }
 
         let _in_process_guard = self.run_mutex.lock().await;
@@ -709,6 +789,11 @@ impl AggregateSyncService {
         {
             LockState::Acquired => {}
             LockState::Busy => {
+                self.update_project_status(project, |st| {
+                    st.running = false;
+                    st.last_attempt_at = Some(Utc::now().to_rfc3339());
+                    st.last_status = "skipped_busy".to_string();
+                });
                 return Ok(AggregateSyncResult::SkippedBusy {
                     reason: "another aggregate sync worker holds the lock".to_string(),
                 });
@@ -716,25 +801,23 @@ impl AggregateSyncService {
             LockState::Unavailable => {
                 let err =
                     ReportError::Unavailable("distributed aggregate sync lock unavailable".into());
-                let mut st = self.status.write().unwrap();
-                st.running = false;
-                st.project = Some(project.to_string());
-                st.last_attempt_at = Some(Utc::now().to_rfc3339());
-                st.last_status = "failed".to_string();
-                st.last_error = Some(sanitize_error(&err));
+                self.update_project_status(project, |st| {
+                    st.running = false;
+                    st.last_attempt_at = Some(Utc::now().to_rfc3339());
+                    st.last_status = "failed".to_string();
+                    st.last_error = Some(sanitize_error(&err));
+                });
                 return Err(err);
             }
         }
 
         let attempt_time = Utc::now().to_rfc3339();
-        {
-            let mut st = self.status.write().unwrap();
+        self.update_project_status(project, |st| {
             st.running = true;
-            st.project = Some(project.to_string());
             st.last_attempt_at = Some(attempt_time);
             st.last_status = "running".to_string();
-        }
-        let mut run_guard = SyncRunGuard::new(self);
+        });
+        let mut run_guard = SyncRunGuard::new(self, project);
 
         let renew_every = Duration::from_secs((self.lock_ttl_secs / 3).max(1));
         let cache = self.datasets.stores().cache.clone();
@@ -778,8 +861,7 @@ impl AggregateSyncService {
         .await;
 
         let now = Utc::now();
-        {
-            let mut st = self.status.write().unwrap();
+        self.update_project_status(project, |st| {
             st.running = false;
             match &run_res {
                 Ok((
@@ -831,7 +913,7 @@ impl AggregateSyncService {
                     st.last_error = Some(sanitize_error(err));
                 }
             }
-        }
+        });
         run_guard.mark_settled();
         run_res.map(|(res, _)| res)
     }
