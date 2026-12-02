@@ -565,17 +565,24 @@ impl DomainSource for HttpDomain {
             .collect_paginated_slugs(PROJECT_PAGE_LIMIT, MAX_PROJECT_PAGES)
             .await?;
 
-        let mut project_languages: Vec<DomainProjectLanguageSnapshot> = stream::iter(slugs.iter())
-            .map(|slug| async move {
-                let url = format!("{}/projects/{}", self.base_url, urlencoding::encode(slug));
-                let body = get_json_bounded(
-                    &self.detail_client,
-                    &url,
-                    "domain_api detail",
-                    DEFAULT_HTTP_ATTEMPTS,
-                )
-                .await?;
-                normalize_language_distribution(slug, &body["data"])
+        let project_count = slugs.len();
+        let detail_client = self.detail_client.clone();
+        let base_url = self.base_url.clone();
+        let mut project_languages: Vec<DomainProjectLanguageSnapshot> = stream::iter(slugs)
+            .map(|slug| {
+                let detail_client = detail_client.clone();
+                let base_url = base_url.clone();
+                async move {
+                    let url = format!("{}/projects/{}", base_url, urlencoding::encode(&slug));
+                    let body = get_json_bounded(
+                        &detail_client,
+                        &url,
+                        "domain_api detail",
+                        DEFAULT_HTTP_ATTEMPTS,
+                    )
+                    .await?;
+                    normalize_language_distribution(&slug, &body["data"])
+                }
             })
             .buffer_unordered(DETAIL_CONCURRENCY)
             .collect::<Vec<_>>()
@@ -589,7 +596,7 @@ impl DomainSource for HttpDomain {
             projects_by_status,
             categories_distribution,
             languages_distribution,
-            project_count: slugs.len(),
+            project_count,
             project_languages,
             source_observed_at,
         })
