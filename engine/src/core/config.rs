@@ -50,6 +50,7 @@ pub struct Settings {
     pub aggregate_sync_project: String,
     pub aggregate_sync_interval_minutes: u64,
     pub aggregate_source_timeout_ms: u64,
+    pub aggregate_sync_run_timeout_secs: u64,
     /// Browser used only for bounded previews of the original Flutter renderer.
     pub embed_chrome_binary: String,
 }
@@ -90,6 +91,9 @@ impl Default for Settings {
             aggregate_source_timeout_ms: parse_env("AGGREGATE_SOURCE_TIMEOUT_MS")
                 .unwrap_or(5000u64)
                 .clamp(500, 60_000),
+            aggregate_sync_run_timeout_secs: parse_env("AGGREGATE_SYNC_RUN_TIMEOUT_SECS")
+                .unwrap_or(300u64)
+                .clamp(5, 3600),
             embed_chrome_binary: env_or("REPORTS_CHROME_BINARY", "/usr/bin/google-chrome"),
         }
     }

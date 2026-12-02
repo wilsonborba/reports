@@ -212,9 +212,12 @@ pub fn build_aggregate_snapshot_rows(
         }
         match proj.status.as_str() {
             "unavailable" => {
-                if proj.total_bytes.is_some() || !proj.items.is_empty() {
+                if proj.total_bytes.is_some()
+                    || !proj.items.is_empty()
+                    || proj.observed_at.is_some()
+                {
                     return Err(ReportError::BadRequest(format!(
-                        "unavailable language snapshot for '{slug}' must not carry bytes or denominator"
+                        "unavailable language snapshot for '{slug}' must not carry bytes, denominator, or observed_at"
                     )));
                 }
                 rows.push(AggregateRow {
@@ -228,10 +231,25 @@ pub fn build_aggregate_snapshot_rows(
                 domain_language_rows += 1;
             }
             "empty" => {
-                if proj.total_bytes != Some(0) || !proj.items.is_empty() {
+                if proj.total_bytes != Some(0) {
                     return Err(ReportError::BadRequest(format!(
-                        "empty language snapshot for '{slug}' requires denominator=0 and no rows"
+                        "empty language snapshot for '{slug}' requires denominator=0"
                     )));
+                }
+                let mut seen_langs = BTreeSet::new();
+                for item in &proj.items {
+                    let lang = item.language.trim();
+                    if lang.is_empty() || !seen_langs.insert(lang.to_string()) {
+                        return Err(ReportError::BadRequest(format!(
+                            "duplicate or empty language '{}' in '{slug}'",
+                            item.language
+                        )));
+                    }
+                    if item.bytes != 0 {
+                        return Err(ReportError::BadRequest(format!(
+                            "empty language snapshot for '{slug}' cannot have non-zero bytes for '{lang}'"
+                        )));
+                    }
                 }
                 rows.push(AggregateRow {
                     metric: "project_language_bytes".to_string(),
@@ -478,6 +496,7 @@ pub struct AggregateSyncService {
     datasets: Arc<DatasetService>,
     wilson: Arc<dyn WilsonSource>,
     max_scan_rows: usize,
+    run_timeout: Duration,
     run_mutex: Mutex<()>,
     status: RwLock<SyncStatusRecord>,
 }
@@ -492,6 +511,7 @@ impl AggregateSyncService {
             datasets,
             wilson,
             max_scan_rows: settings.max_scan_rows,
+            run_timeout: Duration::from_secs(settings.aggregate_sync_run_timeout_secs.max(1)),
             run_mutex: Mutex::new(()),
             status: RwLock::new(SyncStatusRecord::from_settings(settings)),
         }
@@ -535,7 +555,15 @@ impl AggregateSyncService {
             st.last_status = "running".to_string();
         }
 
-        let result = self.run_locked(project).await;
+        // Enforce a finite overall cycle budget; dropping the timed-out future cancels in-flight reads.
+        let timed = tokio::time::timeout(self.run_timeout, self.run_locked(project)).await;
+        let run_res = match timed {
+            Ok(inner) => inner,
+            Err(_) => Err(ReportError::Unavailable(format!(
+                "aggregate sync cycle exceeded {}s deadline",
+                self.run_timeout.as_secs()
+            ))),
+        };
         self.datasets
             .stores()
             .cache
@@ -546,16 +574,19 @@ impl AggregateSyncService {
         {
             let mut st = self.status.write().unwrap();
             st.running = false;
-            match &result {
-                Ok(AggregateSyncResult::Published {
-                    snapshot_id,
-                    snapshot_order,
-                    lineage_digest,
-                    counts,
-                    ..
-                }) => {
+            match &run_res {
+                Ok((
+                    AggregateSyncResult::Published {
+                        snapshot_id,
+                        snapshot_order,
+                        lineage_digest,
+                        counts,
+                        ..
+                    },
+                    source_observed_at,
+                )) => {
                     st.last_success_at = Some(now);
-                    st.source_observed_at = Some(now.to_rfc3339());
+                    st.source_observed_at = source_observed_at.clone();
                     st.last_status = "succeeded".to_string();
                     st.last_snapshot_id = Some(snapshot_id.clone());
                     st.last_snapshot_order = Some(*snapshot_order);
@@ -563,14 +594,17 @@ impl AggregateSyncService {
                     st.last_source_counts = Some(counts.clone());
                     st.last_error = None;
                 }
-                Ok(AggregateSyncResult::Unchanged {
-                    snapshot_id,
-                    snapshot_order,
-                    lineage_digest,
-                    counts,
-                }) => {
+                Ok((
+                    AggregateSyncResult::Unchanged {
+                        snapshot_id,
+                        snapshot_order,
+                        lineage_digest,
+                        counts,
+                    },
+                    source_observed_at,
+                )) => {
                     st.last_success_at = Some(now);
-                    st.source_observed_at = Some(now.to_rfc3339());
+                    st.source_observed_at = source_observed_at.clone();
                     st.last_status = "unchanged".to_string();
                     if snapshot_id.is_some() {
                         st.last_snapshot_id = snapshot_id.clone();
@@ -582,7 +616,7 @@ impl AggregateSyncService {
                     st.last_source_counts = Some(counts.clone());
                     st.last_error = None;
                 }
-                Ok(AggregateSyncResult::SkippedBusy { .. }) => {
+                Ok((AggregateSyncResult::SkippedBusy { .. }, _)) => {
                     st.last_status = "skipped_busy".to_string();
                 }
                 Err(err) => {
@@ -591,10 +625,13 @@ impl AggregateSyncService {
                 }
             }
         }
-        result
+        run_res.map(|(res, _)| res)
     }
 
-    async fn run_locked(&self, project: &str) -> Result<AggregateSyncResult, ReportError> {
+    async fn run_locked(
+        &self,
+        project: &str,
+    ) -> Result<(AggregateSyncResult, Option<String>), ReportError> {
         // Preflight target project and published schema v1 before fetching external sources.
         let db = &self.datasets.stores().db;
         catalog::active_project(db, project).await?;
@@ -619,6 +656,7 @@ impl AggregateSyncService {
         );
         let domain_inputs = domain_res?;
         let wilson_inputs = wilson_res?;
+        let source_observed_at = domain_inputs.source_observed_at.clone();
         let (rows, counts) = build_aggregate_snapshot_rows(&domain_inputs, &wilson_inputs)?;
         let digest = snapshot_content_digest(&rows);
 
@@ -631,12 +669,15 @@ impl AggregateSyncService {
         let latest = find_latest_completed_digest(&existing);
         if let Some((order, id, existing_digest)) = &latest {
             if existing_digest == &digest {
-                return Ok(AggregateSyncResult::Unchanged {
-                    snapshot_id: Some(id.clone()),
-                    snapshot_order: Some(*order),
-                    lineage_digest: digest,
-                    counts,
-                });
+                return Ok((
+                    AggregateSyncResult::Unchanged {
+                        snapshot_id: Some(id.clone()),
+                        snapshot_order: Some(*order),
+                        lineage_digest: digest,
+                        counts,
+                    },
+                    source_observed_at,
+                ));
             }
         }
 
@@ -692,13 +733,16 @@ impl AggregateSyncService {
         .await?;
         created_total += marker_outcome.outcome.created;
 
-        Ok(AggregateSyncResult::Published {
-            snapshot_id,
-            snapshot_order: next_order,
-            lineage_digest: digest,
-            records_written: created_total,
-            counts,
-        })
+        Ok((
+            AggregateSyncResult::Published {
+                snapshot_id,
+                snapshot_order: next_order,
+                lineage_digest: digest,
+                records_written: created_total,
+                counts,
+            },
+            source_observed_at,
+        ))
     }
 }
 

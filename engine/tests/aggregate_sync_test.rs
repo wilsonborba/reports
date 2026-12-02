@@ -192,21 +192,28 @@ fn sample_domain_inputs(repo_a_rust: i64, repo_a_py: i64) -> DomainAggregateInpu
                         bytes: repo_a_py,
                     },
                 ],
+                observed_at: Some("2026-12-02T09:15:00+00:00".into()),
             },
             DomainProjectLanguageSnapshot {
                 slug: "repo-empty".into(),
                 status: "empty".into(),
                 total_bytes: Some(0),
-                items: vec![],
+                items: vec![DomainLanguageBytes {
+                    language: "Rust".into(),
+                    bytes: 0,
+                }],
+                observed_at: Some("2026-12-02T09:10:00+00:00".into()),
             },
             DomainProjectLanguageSnapshot {
                 slug: "repo-unavail".into(),
                 status: "unavailable".into(),
                 total_bytes: None,
                 items: vec![],
+                observed_at: None,
             },
         ],
         project_count: 6,
+        source_observed_at: Some("2026-12-02T09:15:00+00:00".into()),
     }
 }
 
@@ -329,10 +336,11 @@ async fn http_readers_paginate_over_100_projects_and_decode_wilson() {
         .route(
             "/projects/:slug",
             get(|axum::extract::Path(slug): axum::extract::Path<String>| async move {
-                let dist = if slug == "proj-104" {
-                    json!({"status": "empty", "total_bytes": 0, "items": []})
-                } else {
-                    json!({"status": "available", "total_bytes": 100, "items": [{"language": "Rust", "bytes": 100, "share_percent": 100.0}]})
+                let dist = match slug.as_str() {
+                    "proj-102" => json!({"status": "unavailable", "total_bytes": null, "observed_at": null, "items": []}),
+                    "proj-103" => json!({"status": "empty", "total_bytes": 0, "observed_at": "2026-12-02T09:12:00Z", "items": [{"language": "Rust", "bytes": 0, "share_percent": null}]}),
+                    "proj-104" => json!({"status": "empty", "total_bytes": 0, "observed_at": null, "items": []}),
+                    _ => json!({"status": "available", "total_bytes": 100, "observed_at": "2026-12-02T09:20:00Z", "items": [{"language": "Rust", "bytes": 100, "share_percent": 100.0}]}),
                 };
                 Json(json!({"data": {"slug": slug, "typed_statistics": {"language_distribution": dist}}}))
             }),
@@ -378,6 +386,203 @@ async fn http_readers_paginate_over_100_projects_and_decode_wilson() {
     let w_in = wilson.aggregate_inputs().await.unwrap();
     assert_eq!(w_in.skill_groups.len(), 1);
     assert_eq!(w_in.certifications.len(), 2);
+}
+
+#[tokio::test]
+async fn pagination_and_language_state_regressions_fail_closed() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    async fn serve_projects(
+        payloads: Arc<dyn Fn(usize) -> Value + Send + Sync>,
+    ) -> (HttpDomain, tokio::task::JoinHandle<()>) {
+        let app = Router::new().route(
+            "/projects",
+            get(move |Query(q): Query<PageQuery>| {
+                let payloads = payloads.clone();
+                async move { Json(payloads(q.page.unwrap_or(1))) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = HttpDomain::new(
+            &format!("http://{addr}"),
+            "https://api.example/domain",
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        (client, handle)
+    }
+
+    // 1. Missing total
+    let (client, h) = serve_projects(Arc::new(
+        |page| json!({"data": {"items": [{"id": "1", "slug": "p1"}], "page": page, "limit": 2}}),
+    ))
+    .await;
+    assert!(
+        client.collect_paginated_slugs(2, 10).await.is_err(),
+        "missing total must fail"
+    );
+    h.abort();
+
+    // 2. total=0 with non-empty items
+    let (client, h) = serve_projects(Arc::new(|page| json!({"data": {"items": [{"id": "1", "slug": "p1"}], "page": page, "limit": 2, "total": 0}}))).await;
+    assert!(
+        client.collect_paginated_slugs(2, 10).await.is_err(),
+        "non-empty items on total=0 must fail"
+    );
+    h.abort();
+
+    // 3. Total changes mid-pagination (page 1 says total=3, page 2 says total=4)
+    let (client, h) = serve_projects(Arc::new(|page| match page {
+        1 => json!({"data": {"items": [{"id": "1", "slug": "p1"}, {"id": "2", "slug": "p2"}], "page": 1, "limit": 2, "total": 3}}),
+        _ => json!({"data": {"items": [{"id": "3", "slug": "p3"}], "page": page, "limit": 2, "total": 4}}),
+    })).await;
+    assert!(
+        client.collect_paginated_slugs(2, 10).await.is_err(),
+        "mid-pagination total shift must fail"
+    );
+    h.abort();
+
+    // 4. Duplicate identity across pages
+    let (client, h) = serve_projects(Arc::new(|page| {
+        json!({
+            "data": {"items": [{"id": "1", "slug": "p1"}], "page": page, "limit": 1, "total": 2}
+        })
+    }))
+    .await;
+    assert!(
+        client.collect_paginated_slugs(1, 10).await.is_err(),
+        "duplicate project identity must fail"
+    );
+    h.abort();
+
+    // 5. Truncated/capped pagination (max_pages=2 cannot complete total=5 with limit=2)
+    let (client, h) = serve_projects(Arc::new(|page| {
+        let a = (page - 1) * 2;
+        json!({"data": {
+            "items": [{"id": format!("id-{a}"), "slug": format!("p-{a}")}, {"id": format!("id-{}", a+1), "slug": format!("p-{}", a+1)}],
+            "page": page, "limit": 2, "total": 5
+        }})
+    })).await;
+    assert!(
+        client.collect_paginated_slugs(2, 2).await.is_err(),
+        "page cap exhaustion without full total must fail"
+    );
+    h.abort();
+
+    // 6. Valid multi-page pagination succeeds when exact unique count == total
+    let seen_calls = Arc::new(AtomicUsize::new(0));
+    let calls_ref = seen_calls.clone();
+    let (client, h) = serve_projects(Arc::new(move |page| {
+        calls_ref.fetch_add(1, Ordering::SeqCst);
+        match page {
+            1 => json!({"data": {"items": [{"id": "1", "slug": "p1"}, {"id": "2", "slug": "p2"}], "page": 1, "limit": 2, "total": 3}}),
+            _ => json!({"data": {"items": [{"id": "3", "slug": "p3"}], "page": 2, "limit": 2, "total": 3}}),
+        }
+    })).await;
+    let slugs = client.collect_paginated_slugs(2, 10).await.unwrap();
+    assert_eq!(slugs, vec!["p1", "p2", "p3"]);
+    assert_eq!(seen_calls.load(Ordering::SeqCst), 2);
+    h.abort();
+
+    // 7. Contradictory empty status with broken total_bytes or positive item bytes fails HTTP aggregate read
+    let bad_domain = Router::new()
+        .route("/landing", get(|| async { Json(json!({"data": {"projects_by_status": {}, "categories_distribution": {}, "languages_distribution": {}}})) }))
+        .route("/projects", get(|| async { Json(json!({"data": {"items": [{"id": "1", "slug": "bad"}], "page": 1, "limit": 100, "total": 1}})) }))
+        .route("/projects/:slug", get(|| async {
+            Json(json!({"data": {"slug": "bad", "typed_statistics": {"language_distribution": {
+                "status": "empty", "total_bytes": "broken", "items": [{"language": "Rust", "bytes": 10}]
+            }}}}))
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let h = tokio::spawn(async move { axum::serve(listener, bad_domain).await.unwrap() });
+    let client = HttpDomain::new(
+        &format!("http://{addr}"),
+        "https://api.example/domain",
+        Duration::from_secs(2),
+    )
+    .unwrap();
+    assert!(
+        client.aggregate_inputs().await.is_err(),
+        "malformed language_distribution must not become empty"
+    );
+    h.abort();
+}
+
+#[tokio::test]
+async fn run_deadline_cancels_slow_upstream_and_releases_lock() {
+    struct SlowDomain;
+    #[async_trait::async_trait]
+    impl DomainSource for SlowDomain {
+        async fn list_projects(
+            &self,
+        ) -> Result<Vec<reports::dal::domain_api::DomainProject>, reports::core::error::ReportError>
+        {
+            Ok(vec![])
+        }
+        async fn project_detail(
+            &self,
+            _slug: &str,
+        ) -> Result<reports::dal::domain_api::DomainProjectDetail, reports::core::error::ReportError>
+        {
+            Ok(Default::default())
+        }
+        async fn aggregate_inputs(
+            &self,
+        ) -> Result<DomainAggregateInputs, reports::core::error::ReportError> {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            Ok(DomainAggregateInputs::default())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        dir.path().join("reports.db").display()
+    );
+    let db = Arc::new(reports::dal::Db::connect(&url).unwrap());
+    db.create_sqlite_test_schema().await.unwrap();
+    let docs = Arc::new(reports::dal::MemoryDocuments::default());
+    let cache = Arc::new(reports::dal::MemoryCache::default());
+    let wilson = Arc::new(StaticWilson::default());
+    *wilson.inputs.lock().unwrap() = Some(sample_wilson_inputs());
+    let stores = Stores {
+        db: db.clone(),
+        docs: docs.clone(),
+        cache: cache.clone(),
+        domain: Arc::new(SlowDomain),
+    };
+    let settings = Settings {
+        environment: "test".into(),
+        service_api_key: SERVICE_KEY.into(),
+        aggregate_sync_enabled: true,
+        aggregate_sync_project: PROJECT.into(),
+        aggregate_sync_run_timeout_secs: 1,
+        ..Settings::default()
+    };
+    let state = AppState::new_with_wilson(stores, &settings, wilson);
+    let app = router(state.clone());
+    setup_real_aggregate_catalog(&app, &state).await;
+
+    let started = std::time::Instant::now();
+    let err = state
+        .aggregate_sync
+        .sync_project(PROJECT)
+        .await
+        .unwrap_err();
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "overall deadline must cancel slow upstream promptly"
+    );
+    assert!(err.to_string().contains("deadline"), "{err}");
+    assert_eq!(
+        cache
+            .try_lock(&format!("aggregate_sync:{PROJECT}"), "probe", 10)
+            .await,
+        LockState::Acquired
+    );
 }
 
 #[tokio::test]
@@ -520,6 +725,10 @@ async fn sync_publishes_all_eight_cards_idempotently_updates_and_preserves_last_
     assert_eq!(ops["aggregate_sync"]["last_status"], json!("failed"));
     assert_eq!(ops["aggregate_sync"]["stale"], json!(true));
     assert_eq!(ops["aggregate_sync"]["last_snapshot_id"], json!(updated_id));
+    assert_eq!(
+        ops["aggregate_sync"]["source_observed_at"],
+        json!("2026-12-02T09:15:00+00:00")
+    );
     assert!(ops["aggregate_sync"]["last_error"]
         .as_str()
         .unwrap()
@@ -579,6 +788,18 @@ async fn sync_publishes_all_eight_cards_idempotently_updates_and_preserves_last_
         empty_skills["rows"],
         json!([]),
         "valid complete empty generation supersedes prior snapshot"
+    );
+    let (s, ops_empty) = get_json(
+        &app,
+        "/admin/operations",
+        &[("x-reports-service-key", SERVICE_KEY)],
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        ops_empty["aggregate_sync"]["source_observed_at"],
+        Value::Null,
+        "missing upstream observed_at must not be fabricated from sync wall clock"
     );
 
     // 7. RBAC gate on POST /projects/{project}/admin/aggregates/sync refuses non-admin caller.
