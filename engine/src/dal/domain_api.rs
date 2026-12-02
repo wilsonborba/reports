@@ -1,14 +1,17 @@
 //! Server-to-server client of domain_api (project descriptions, links and images).
 //! Reports uses Domain data for presentation only, never as report metrics.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
 use crate::core::error::ReportError;
+use crate::dal::http_retry::{get_json_bounded, DEFAULT_HTTP_ATTEMPTS};
 
 /// One domain_api project, normalized to the fields that Reports shows.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ToSchema)]
@@ -77,12 +80,37 @@ pub struct DomainProjectDetail {
     pub updated_at: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DomainLanguageBytes {
+    pub language: String,
+    pub bytes: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DomainProjectLanguageSnapshot {
+    pub slug: String,
+    pub status: String,
+    pub total_bytes: Option<i64>,
+    pub items: Vec<DomainLanguageBytes>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DomainAggregateInputs {
+    pub projects_by_status: BTreeMap<String, i64>,
+    pub categories_distribution: BTreeMap<String, i64>,
+    pub languages_distribution: BTreeMap<String, i64>,
+    pub project_languages: Vec<DomainProjectLanguageSnapshot>,
+    pub project_count: usize,
+}
+
 #[async_trait]
 pub trait DomainSource: Send + Sync {
     /// Every Domain project (one request).
     async fn list_projects(&self) -> Result<Vec<DomainProject>, ReportError>;
     /// Links, categories, statistics and collaborators of one project.
     async fn project_detail(&self, slug: &str) -> Result<DomainProjectDetail, ReportError>;
+    /// Full paginated project + landing + per-project language distribution inputs for aggregate snapshots.
+    async fn aggregate_inputs(&self) -> Result<DomainAggregateInputs, ReportError>;
 }
 
 /// Normalizes `MyResponse.data` of `GET /projects/{slug}`. Malformed entries are skipped.
@@ -166,24 +194,123 @@ pub fn normalize(item: &Value, public_base: &str) -> Option<DomainProject> {
     })
 }
 
+const PROJECT_PAGE_LIMIT: usize = 100;
+const MAX_PROJECT_PAGES: usize = 200;
+const DETAIL_CONCURRENCY: usize = 4;
+
+fn parse_count_map(data: &Value, key: &str) -> Result<BTreeMap<String, i64>, ReportError> {
+    let obj = data.get(key).and_then(Value::as_object).ok_or_else(|| {
+        ReportError::Unavailable(format!("domain_api /landing missing object {key}"))
+    })?;
+    let mut out = BTreeMap::new();
+    for (k, v) in obj {
+        let count = v.as_i64().filter(|n| *n >= 0).ok_or_else(|| {
+            ReportError::Unavailable(format!("domain_api /landing invalid count for {key}.{k}"))
+        })?;
+        out.insert(k.clone(), count);
+    }
+    Ok(out)
+}
+
+pub fn normalize_language_distribution(
+    slug: &str,
+    data: &Value,
+) -> Result<DomainProjectLanguageSnapshot, ReportError> {
+    let dist = data
+        .get("typed_statistics")
+        .and_then(|ts| ts.get("language_distribution"))
+        .ok_or_else(|| {
+            ReportError::Unavailable(format!(
+                "domain_api project {slug} missing typed_statistics.language_distribution"
+            ))
+        })?;
+    let status = dist
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("unavailable")
+        .to_string();
+    match status.as_str() {
+        "unavailable" => Ok(DomainProjectLanguageSnapshot {
+            slug: slug.to_string(),
+            status,
+            total_bytes: None,
+            items: Vec::new(),
+        }),
+        "empty" => {
+            let total = dist.get("total_bytes").and_then(Value::as_i64).unwrap_or(0);
+            if total != 0 {
+                return Err(ReportError::Unavailable(format!(
+                    "domain_api project {slug} empty language snapshot has non-zero total_bytes"
+                )));
+            }
+            Ok(DomainProjectLanguageSnapshot {
+                slug: slug.to_string(),
+                status,
+                total_bytes: Some(0),
+                items: Vec::new(),
+            })
+        }
+        "available" => {
+            let total_bytes = dist
+                .get("total_bytes")
+                .and_then(Value::as_i64)
+                .filter(|n| *n > 0)
+                .ok_or_else(|| {
+                    ReportError::Unavailable(format!(
+                        "domain_api project {slug} available language snapshot missing positive total_bytes"
+                    ))
+                })?;
+            let raw_items = dist.get("items").and_then(Value::as_array).ok_or_else(|| {
+                ReportError::Unavailable(format!(
+                    "domain_api project {slug} missing language_distribution.items"
+                ))
+            })?;
+            let mut items = Vec::with_capacity(raw_items.len());
+            let mut sum: i64 = 0;
+            for entry in raw_items {
+                let language = text(entry, "language").ok_or_else(|| {
+                    ReportError::Unavailable(format!(
+                        "domain_api project {slug} has empty language name"
+                    ))
+                })?;
+                let bytes = entry
+                    .get("bytes")
+                    .and_then(Value::as_i64)
+                    .filter(|n| *n >= 0)
+                    .ok_or_else(|| {
+                        ReportError::Unavailable(format!(
+                            "domain_api project {slug} has invalid bytes for {language}"
+                        ))
+                    })?;
+                sum = sum.checked_add(bytes).ok_or_else(|| {
+                    ReportError::Unavailable(format!("domain_api project {slug} byte sum overflow"))
+                })?;
+                items.push(DomainLanguageBytes { language, bytes });
+            }
+            if items.is_empty() || sum != total_bytes {
+                return Err(ReportError::Unavailable(format!(
+                    "domain_api project {slug} language bytes sum ({sum}) differs from total_bytes ({total_bytes})"
+                )));
+            }
+            Ok(DomainProjectLanguageSnapshot {
+                slug: slug.to_string(),
+                status,
+                total_bytes: Some(total_bytes),
+                items,
+            })
+        }
+        other => Err(ReportError::Unavailable(format!(
+            "domain_api project {slug} returned unknown language status '{other}'"
+        ))),
+    }
+}
+
 #[async_trait]
 impl DomainSource for HttpDomain {
     async fn list_projects(&self) -> Result<Vec<DomainProject>, ReportError> {
         let url = format!("{}/projects?limit=100", self.base_url);
-        let response =
-            self.client.get(&url).send().await.map_err(|e| {
-                ReportError::Unavailable(format!("domain_api: {}", e.without_url()))
-            })?;
-        if !response.status().is_success() {
-            return Err(ReportError::Unavailable(format!(
-                "domain_api returned {}",
-                response.status()
-            )));
-        }
-        let body: Value = response
-            .json()
-            .await
-            .map_err(|e| ReportError::Unavailable(format!("domain_api body: {e}")))?;
+        let body =
+            get_json_bounded(&self.client, &url, "domain_api", DEFAULT_HTTP_ATTEMPTS).await?;
         let items = body["data"]["items"]
             .as_array()
             .cloned()
@@ -196,20 +323,108 @@ impl DomainSource for HttpDomain {
 
     async fn project_detail(&self, slug: &str) -> Result<DomainProjectDetail, ReportError> {
         let url = format!("{}/projects/{}", self.base_url, urlencoding::encode(slug));
-        let response = self.detail_client.get(&url).send().await.map_err(|e| {
-            ReportError::Unavailable(format!("domain_api detail: {}", e.without_url()))
-        })?;
-        if !response.status().is_success() {
-            return Err(ReportError::Unavailable(format!(
-                "domain_api detail returned {}",
-                response.status()
-            )));
-        }
-        let body: Value = response
-            .json()
-            .await
-            .map_err(|e| ReportError::Unavailable(format!("domain_api detail body: {e}")))?;
+        let body = get_json_bounded(
+            &self.detail_client,
+            &url,
+            "domain_api detail",
+            DEFAULT_HTTP_ATTEMPTS,
+        )
+        .await?;
         Ok(normalize_detail(&body["data"]))
+    }
+
+    async fn aggregate_inputs(&self) -> Result<DomainAggregateInputs, ReportError> {
+        let landing_url = format!("{}/landing", self.base_url);
+        let landing_body = get_json_bounded(
+            &self.client,
+            &landing_url,
+            "domain_api landing",
+            DEFAULT_HTTP_ATTEMPTS,
+        )
+        .await?;
+        let landing_data = landing_body.get("data").unwrap_or(&Value::Null);
+        let projects_by_status = parse_count_map(landing_data, "projects_by_status")?;
+        let categories_distribution = parse_count_map(landing_data, "categories_distribution")?;
+        let languages_distribution = parse_count_map(landing_data, "languages_distribution")?;
+
+        let mut seen = BTreeSet::new();
+        let mut slugs = Vec::new();
+        let mut reported_total: Option<usize> = None;
+        for page in 1..=MAX_PROJECT_PAGES {
+            let url = format!(
+                "{}/projects?page={page}&limit={PROJECT_PAGE_LIMIT}",
+                self.base_url
+            );
+            let body = get_json_bounded(
+                &self.client,
+                &url,
+                "domain_api projects",
+                DEFAULT_HTTP_ATTEMPTS,
+            )
+            .await?;
+            let data = body.get("data").unwrap_or(&Value::Null);
+            if reported_total.is_none() {
+                reported_total = data
+                    .get("total")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as usize);
+            }
+            let items = data.get("items").and_then(Value::as_array).ok_or_else(|| {
+                ReportError::Unavailable("domain_api /projects missing data.items array".into())
+            })?;
+            if items.is_empty() {
+                break;
+            }
+            for item in items {
+                let p = normalize(item, &self.public_base).ok_or_else(|| {
+                    ReportError::Unavailable("domain_api /projects item missing id or slug".into())
+                })?;
+                if seen.insert(p.slug.clone()) {
+                    slugs.push(p.slug);
+                }
+            }
+            if items.len() < PROJECT_PAGE_LIMIT
+                || reported_total.is_some_and(|total| slugs.len() >= total)
+            {
+                break;
+            }
+        }
+        if let Some(total) = reported_total {
+            if slugs.len() < total {
+                return Err(ReportError::Unavailable(format!(
+                    "domain_api paginated read returned {} of {} projects",
+                    slugs.len(),
+                    total
+                )));
+            }
+        }
+
+        let mut project_languages: Vec<DomainProjectLanguageSnapshot> = stream::iter(slugs.iter())
+            .map(|slug| async move {
+                let url = format!("{}/projects/{}", self.base_url, urlencoding::encode(slug));
+                let body = get_json_bounded(
+                    &self.detail_client,
+                    &url,
+                    "domain_api detail",
+                    DEFAULT_HTTP_ATTEMPTS,
+                )
+                .await?;
+                normalize_language_distribution(slug, &body["data"])
+            })
+            .buffer_unordered(DETAIL_CONCURRENCY)
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()?;
+        project_languages.sort_by(|a, b| a.slug.cmp(&b.slug));
+
+        Ok(DomainAggregateInputs {
+            projects_by_status,
+            categories_distribution,
+            languages_distribution,
+            project_count: slugs.len(),
+            project_languages,
+        })
     }
 }
 
@@ -219,8 +434,11 @@ pub struct StaticDomain {
     pub projects: std::sync::Mutex<Option<Vec<DomainProject>>>,
     /// Details by Domain slug; a missing slug fails like a timeout.
     pub details: std::sync::Mutex<std::collections::HashMap<String, DomainProjectDetail>>,
+    /// Aggregate inputs fixture; when `None`, simulates an unreachable/failing domain_api.
+    pub aggregates: std::sync::Mutex<Option<DomainAggregateInputs>>,
     pub calls: std::sync::atomic::AtomicUsize,
     pub detail_calls: std::sync::atomic::AtomicUsize,
+    pub aggregate_calls: std::sync::atomic::AtomicUsize,
 }
 
 #[async_trait]
@@ -243,6 +461,16 @@ impl DomainSource for StaticDomain {
             .get(slug)
             .cloned()
             .ok_or_else(|| ReportError::Unavailable("domain_api detail: timeout (test)".into()))
+    }
+
+    async fn aggregate_inputs(&self) -> Result<DomainAggregateInputs, ReportError> {
+        self.aggregate_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.aggregates
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| ReportError::Unavailable("domain_api aggregates: timeout (test)".into()))
     }
 }
 
