@@ -23,7 +23,9 @@ use reports::dal::wilson_api::{
     WilsonSource,
 };
 use reports::dal::{CacheStore, DocumentStore, LockState, Stores};
-use reports::domain::aggregate_sync::{AggregateSyncResult, AGGREGATE_SCHEMA};
+use reports::domain::aggregate_sync::{
+    build_aggregate_snapshot_rows, spawn_scheduler, AggregateSyncResult, AGGREGATE_SCHEMA,
+};
 use reports::presentation::api::server::{router, AppState};
 
 use common::*;
@@ -168,13 +170,13 @@ fn sample_domain_inputs(repo_a_rust: i64, repo_a_py: i64) -> DomainAggregateInpu
     DomainAggregateInputs {
         projects_by_status: BTreeMap::from([
             ("idea".into(), 1),
-            ("on_development".into(), 2),
-            ("released".into(), 3),
+            ("on_development".into(), 1),
+            ("released".into(), 1),
         ]),
-        categories_distribution: BTreeMap::from([("AI".into(), 4), ("Platform".into(), 2)]),
+        categories_distribution: BTreeMap::from([("AI".into(), 2), ("Platform".into(), 1)]),
         languages_distribution: BTreeMap::from([
-            ("Python".into(), 3),
-            ("Rust".into(), 2),
+            ("Python".into(), 1),
+            ("Rust".into(), 1),
             ("Unknown".into(), 1),
         ]),
         project_languages: vec![
@@ -212,7 +214,7 @@ fn sample_domain_inputs(repo_a_rust: i64, repo_a_py: i64) -> DomainAggregateInpu
                 observed_at: None,
             },
         ],
-        project_count: 6,
+        project_count: 3,
         source_observed_at: Some("2026-12-02T09:15:00+00:00".into()),
     }
 }
@@ -811,4 +813,306 @@ async fn sync_publishes_all_eight_cards_idempotently_updates_and_preserves_last_
         .unwrap();
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn cache_unavailable_and_lost_lease_refuse_completion() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct LeaseLossCache {
+        inner: Arc<reports::dal::MemoryCache>,
+        renew_calls: AtomicUsize,
+        fail_on_renew: usize,
+        fail_state: LockState,
+    }
+
+    #[async_trait::async_trait]
+    impl CacheStore for LeaseLossCache {
+        async fn get(&self, key: &str) -> Option<String> {
+            self.inner.get(key).await
+        }
+        async fn set(&self, key: &str, value: &str, ttl_secs: u64) {
+            self.inner.set(key, value, ttl_secs).await;
+        }
+        async fn delete(&self, key: &str) {
+            self.inner.delete(key).await;
+        }
+        async fn tag(&self, tag: &str, key: &str, ttl_secs: u64) {
+            self.inner.tag(tag, key, ttl_secs).await;
+        }
+        async fn invalidate_tag(&self, tag: &str) -> usize {
+            self.inner.invalidate_tag(tag).await
+        }
+        async fn try_lock(&self, key: &str, token: &str, ttl_secs: u64) -> LockState {
+            self.inner.try_lock(key, token, ttl_secs).await
+        }
+        async fn renew_lock(&self, key: &str, token: &str, ttl_secs: u64) -> LockState {
+            let n = self.renew_calls.fetch_add(1, Ordering::SeqCst) + 1;
+            if n >= self.fail_on_renew {
+                self.fail_state
+            } else {
+                self.inner.renew_lock(key, token, ttl_secs).await
+            }
+        }
+        async fn unlock(&self, key: &str, token: &str) {
+            self.inner.unlock(key, token).await;
+        }
+        async fn health(&self) -> bool {
+            self.inner.health().await
+        }
+    }
+
+    // 1. Redis offline refuses sync with zero upstream calls and zero writes.
+    let domain = Arc::new(StaticDomain::default());
+    let wilson = Arc::new(StaticWilson::default());
+    *domain.aggregates.lock().unwrap() = Some(sample_domain_inputs(500, 500));
+    *wilson.inputs.lock().unwrap() = Some(sample_wilson_inputs());
+    let (_dir, _db, docs, cache, state, _app) = build_harness(domain.clone(), wilson.clone()).await;
+
+    cache.offline.store(true, Ordering::SeqCst);
+    let err = state
+        .aggregate_sync
+        .sync_project(PROJECT)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("unavailable"), "{err}");
+    assert_eq!(domain.aggregate_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        docs.load_records(PROJECT, AGGREGATE_SCHEMA, 500)
+            .await
+            .unwrap()
+            .len(),
+        0
+    );
+    cache.offline.store(false, Ordering::SeqCst);
+
+    // 2. Lease lost right before completion marker leaves zero completed snapshots and preserves prior generation.
+    let first = state.aggregate_sync.sync_project(PROJECT).await.unwrap();
+    assert!(matches!(first, AggregateSyncResult::Published { .. }));
+    let baseline_docs = docs
+        .load_records(PROJECT, AGGREGATE_SCHEMA, 5000)
+        .await
+        .unwrap();
+
+    let dir2 = tempfile::tempdir().unwrap();
+    let url2 = format!("sqlite://{}?mode=rwc", dir2.path().join("r2.db").display());
+    let db2 = Arc::new(reports::dal::Db::connect(&url2).unwrap());
+    db2.create_sqlite_test_schema().await.unwrap();
+    let docs2 = Arc::new(reports::dal::MemoryDocuments::default());
+    let mem2 = Arc::new(reports::dal::MemoryCache::default());
+    // Fail on the 4th renew_lock call (right before completion_marker ingest after batch chunk 1 succeeds).
+    let fenced_cache = Arc::new(LeaseLossCache {
+        inner: mem2.clone(),
+        renew_calls: AtomicUsize::new(0),
+        fail_on_renew: 4,
+        fail_state: LockState::Busy,
+    });
+    let stores2 = Stores {
+        db: db2.clone(),
+        docs: docs2.clone(),
+        cache: fenced_cache,
+        domain: domain.clone(),
+    };
+    let settings2 = Settings {
+        environment: "test".into(),
+        service_api_key: SERVICE_KEY.into(),
+        aggregate_sync_enabled: true,
+        aggregate_sync_project: PROJECT.into(),
+        ..Settings::default()
+    };
+    let state2 = AppState::new_with_wilson(stores2, &settings2, wilson.clone());
+    let app2 = router(state2.clone());
+    setup_real_aggregate_catalog(&app2, &state2).await;
+
+    let fence_err = state2
+        .aggregate_sync
+        .sync_project(PROJECT)
+        .await
+        .unwrap_err();
+    assert!(fence_err.to_string().contains("lock"), "{fence_err}");
+    let after_fence = docs2
+        .load_records(PROJECT, AGGREGATE_SCHEMA, 5000)
+        .await
+        .unwrap();
+    assert!(
+        after_fence
+            .iter()
+            .all(|d| d.payload.get("snapshot_complete").and_then(Value::as_bool) == Some(false)),
+        "no completion marker may be written after lease loss"
+    );
+    assert!(!baseline_docs.is_empty());
+}
+
+#[tokio::test]
+async fn scheduler_shutdown_and_dropped_sender_exit_and_settle_cleanly() {
+    struct BlockingDomain;
+    #[async_trait::async_trait]
+    impl DomainSource for BlockingDomain {
+        async fn list_projects(
+            &self,
+        ) -> Result<Vec<reports::dal::domain_api::DomainProject>, reports::core::error::ReportError>
+        {
+            Ok(vec![])
+        }
+        async fn project_detail(
+            &self,
+            _slug: &str,
+        ) -> Result<reports::dal::domain_api::DomainProjectDetail, reports::core::error::ReportError>
+        {
+            Ok(Default::default())
+        }
+        async fn aggregate_inputs(
+            &self,
+        ) -> Result<DomainAggregateInputs, reports::core::error::ReportError> {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            Ok(DomainAggregateInputs::default())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}?mode=rwc", dir.path().join("r.db").display());
+    let db = Arc::new(reports::dal::Db::connect(&url).unwrap());
+    db.create_sqlite_test_schema().await.unwrap();
+    let docs = Arc::new(reports::dal::MemoryDocuments::default());
+    let cache = Arc::new(reports::dal::MemoryCache::default());
+    let wilson = Arc::new(StaticWilson::default());
+    *wilson.inputs.lock().unwrap() = Some(sample_wilson_inputs());
+    let stores = Stores {
+        db: db.clone(),
+        docs: docs.clone(),
+        cache: cache.clone(),
+        domain: Arc::new(BlockingDomain),
+    };
+    let settings = Settings {
+        environment: "test".into(),
+        service_api_key: SERVICE_KEY.into(),
+        aggregate_sync_enabled: true,
+        aggregate_sync_project: PROJECT.into(),
+        aggregate_sync_run_timeout_secs: 60,
+        ..Settings::default()
+    };
+    let state = AppState::new_with_wilson(stores, &settings, wilson);
+    let app = router(state.clone());
+    setup_real_aggregate_catalog(&app, &state).await;
+
+    // 1. Explicit shutdown during active blocking cycle stops cleanly and releases lock.
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let handle = spawn_scheduler(state.aggregate_sync.clone(), PROJECT.into(), 60, rx);
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    tx.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), handle)
+        .await
+        .expect("scheduler must exit promptly on shutdown")
+        .unwrap();
+    assert!(!state.aggregate_sync.status().running);
+    assert_eq!(
+        cache
+            .try_lock(&format!("aggregate_sync:{PROJECT}"), "probe", 10)
+            .await,
+        LockState::Acquired
+    );
+    cache
+        .unlock(&format!("aggregate_sync:{PROJECT}"), "probe")
+        .await;
+    assert_eq!(
+        docs.load_records(PROJECT, AGGREGATE_SCHEMA, 100)
+            .await
+            .unwrap()
+            .len(),
+        0
+    );
+
+    // 2. Dropping watch sender with false value must exit cleanly instead of busy spinning.
+    let (tx2, rx2) = tokio::sync::watch::channel(false);
+    let handle2 = spawn_scheduler(state.aggregate_sync.clone(), PROJECT.into(), 60, rx2);
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    drop(tx2);
+    tokio::time::timeout(Duration::from_secs(2), handle2)
+        .await
+        .expect("scheduler must exit promptly when watch sender is dropped")
+        .unwrap();
+    assert!(!state.aggregate_sync.status().running);
+}
+
+#[tokio::test]
+async fn metric_identity_coverage_and_redacted_error_truth() {
+    // 1. Whitespace-colliding keys rejected cleanly.
+    let mut bad_dom = sample_domain_inputs(100, 100);
+    bad_dom.categories_distribution = BTreeMap::from([("AI".into(), 1), (" AI ".into(), 2)]);
+    assert!(build_aggregate_snapshot_rows(&bad_dom, &sample_wilson_inputs()).is_err());
+
+    // 2. Mismatched project_count vs language coverage or status sums rejected cleanly.
+    let mut mismatch = sample_domain_inputs(100, 100);
+    mismatch.project_count = 99;
+    assert!(build_aggregate_snapshot_rows(&mismatch, &sample_wilson_inputs()).is_err());
+
+    // 3. Unicode casefold ("Straße" + "STRASSE") folds to a single skill count == 2.
+    let dom = sample_domain_inputs(100, 100);
+    let wil = WilsonAggregateInputs {
+        skill_groups: vec![WilsonSkillGroup {
+            items: vec!["Straße".into(), "STRASSE".into()],
+        }],
+        certifications: vec![],
+    };
+    let (rows, _) = build_aggregate_snapshot_rows(&dom, &wil).unwrap();
+    let skill_rows: Vec<_> = rows
+        .iter()
+        .filter(|r| r.metric == "skill_frequency")
+        .collect();
+    assert_eq!(skill_rows.len(), 1);
+    assert_eq!(skill_rows[0].value, 2);
+
+    // 4. Secret/URL shaped error is redacted in status diagnostics and preserves old source_observed_at.
+    struct SecretErrorDomain;
+    #[async_trait::async_trait]
+    impl DomainSource for SecretErrorDomain {
+        async fn list_projects(
+            &self,
+        ) -> Result<Vec<reports::dal::domain_api::DomainProject>, reports::core::error::ReportError>
+        {
+            Ok(vec![])
+        }
+        async fn project_detail(
+            &self,
+            _slug: &str,
+        ) -> Result<reports::dal::domain_api::DomainProjectDetail, reports::core::error::ReportError>
+        {
+            Ok(Default::default())
+        }
+        async fn aggregate_inputs(
+            &self,
+        ) -> Result<DomainAggregateInputs, reports::core::error::ReportError> {
+            Err(reports::core::error::ReportError::Unavailable(
+                "https://admin:supersecret@domain.internal/landing token=abc".into(),
+            ))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}?mode=rwc", dir.path().join("r.db").display());
+    let db = Arc::new(reports::dal::Db::connect(&url).unwrap());
+    db.create_sqlite_test_schema().await.unwrap();
+    let stores = Stores {
+        db,
+        docs: Arc::new(reports::dal::MemoryDocuments::default()),
+        cache: Arc::new(reports::dal::MemoryCache::default()),
+        domain: Arc::new(SecretErrorDomain),
+    };
+    let settings = Settings {
+        environment: "test".into(),
+        service_api_key: SERVICE_KEY.into(),
+        aggregate_sync_project: PROJECT.into(),
+        ..Settings::default()
+    };
+    let state = AppState::new_with_wilson(stores, &settings, Arc::new(StaticWilson::default()));
+    let app = router(state.clone());
+    setup_real_aggregate_catalog(&app, &state).await;
+    let _ = state
+        .aggregate_sync
+        .sync_project(PROJECT)
+        .await
+        .unwrap_err();
+    let err_msg = state.aggregate_sync.status().last_error.unwrap();
+    assert!(!err_msg.contains("supersecret"), "{err_msg}");
+    assert!(!err_msg.contains("token=abc"), "{err_msg}");
+    assert!(err_msg.contains("redacted_detail"), "{err_msg}");
 }

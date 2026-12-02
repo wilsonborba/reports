@@ -158,11 +158,17 @@ fn push_map_metric(
     metric: &str,
     map: &BTreeMap<String, i64>,
 ) -> Result<(), ReportError> {
+    let mut seen_keys = BTreeSet::new();
     for (raw_key, value) in map {
         let key = raw_key.trim();
         if key.is_empty() {
             return Err(ReportError::BadRequest(format!(
                 "aggregate metric {metric} contains an empty category key"
+            )));
+        }
+        if !seen_keys.insert(key.to_string()) {
+            return Err(ReportError::BadRequest(format!(
+                "aggregate metric {metric} contains colliding normalized key '{key}'"
             )));
         }
         if *value < 0 {
@@ -180,6 +186,16 @@ fn push_map_metric(
         });
     }
     Ok(())
+}
+
+fn checked_map_sum(metric: &str, map: &BTreeMap<String, i64>) -> Result<i64, ReportError> {
+    let mut total = 0i64;
+    for value in map.values() {
+        total = total.checked_add(*value).ok_or_else(|| {
+            ReportError::BadRequest(format!("aggregate metric {metric} count overflow"))
+        })?;
+    }
+    Ok(total)
 }
 
 /// Validates and deterministically assembles Domain + Wilson inputs into `aggregate_snapshot` v1 rows.
@@ -314,7 +330,7 @@ pub fn build_aggregate_snapshot_rows(
         }
     }
 
-    // Wilson skills: case-insensitive grouping preserving first display casing, matching wilson_borba_api.
+    // Wilson skills: Unicode C+F case-folded grouping preserving first display casing, matching wilson_borba_api.
     let mut skills: BTreeMap<String, (String, i64)> = BTreeMap::new();
     for group in &wilson.skill_groups {
         for raw_name in &group.items {
@@ -322,7 +338,7 @@ pub fn build_aggregate_snapshot_rows(
             if trimmed.is_empty() {
                 continue;
             }
-            let folded = trimmed.to_lowercase();
+            let folded = super::unicode_casefold::casefold(trimmed);
             let entry = skills
                 .entry(folded)
                 .or_insert_with(|| (trimmed.to_string(), 0));
@@ -362,9 +378,32 @@ pub fn build_aggregate_snapshot_rows(
     push_map_metric(&mut rows, "issuer_counts", &issuers)?;
     push_map_metric(&mut rows, "certification_type_counts", &cert_types)?;
 
+    // Enforce exact producer coverage and count consistency before publishing any records.
+    if domain.project_languages.len() != domain.project_count {
+        return Err(ReportError::BadRequest(format!(
+            "domain language coverage mismatch: {} language snapshots for {} projects",
+            domain.project_languages.len(),
+            domain.project_count
+        )));
+    }
+    let expected_projects = i64::try_from(domain.project_count)
+        .map_err(|_| ReportError::BadRequest("domain project count out of range".into()))?;
+    let status_sum = checked_map_sum("projects_by_status", &domain.projects_by_status)?;
+    if status_sum != expected_projects {
+        return Err(ReportError::BadRequest(format!(
+            "domain projects_by_status sum ({status_sum}) differs from project_count ({expected_projects})"
+        )));
+    }
+    let language_sum = checked_map_sum("languages_distribution", &domain.languages_distribution)?;
+    if language_sum != expected_projects {
+        return Err(ReportError::BadRequest(format!(
+            "domain languages_distribution sum ({language_sum}) differs from project_count ({expected_projects})"
+        )));
+    }
+
     rows.sort();
     let counts = AggregateSourceCounts {
-        domain_projects: domain.project_count.max(domain.project_languages.len()),
+        domain_projects: domain.project_count,
         domain_language_rows,
         wilson_skill_groups: wilson.skill_groups.len(),
         wilson_visible_certifications: visible_certs,
@@ -478,17 +517,97 @@ fn find_latest_completed_digest(
     Some((order, snapshot_id, digest))
 }
 
-fn sanitize_error(err: &ReportError) -> String {
+fn redact_sensitive(msg: &str) -> String {
+    let lower = msg.to_lowercase();
+    if lower.contains("://")
+        || lower.contains("password")
+        || lower.contains("secret")
+        || lower.contains("token")
+        || lower.contains("authorization")
+        || lower.contains("api_key")
+        || lower.contains("bearer ")
+        || msg.contains('@')
+    {
+        "redacted_detail".to_string()
+    } else {
+        msg.chars().take(160).collect()
+    }
+}
+
+pub(crate) fn sanitize_error(err: &ReportError) -> String {
     match err {
-        ReportError::Unavailable(msg) => format!("source_unavailable: {msg}"),
+        ReportError::Unavailable(msg) => format!("source_unavailable: {}", redact_sensitive(msg)),
         ReportError::Database(_) => "database_error".to_string(),
-        ReportError::NotFound(msg) => format!("not_found: {msg}"),
-        ReportError::BadRequest(msg) => format!("invalid_input: {msg}"),
-        ReportError::Validation { message, .. } => format!("schema_validation: {message}"),
-        ReportError::Conflict(msg) => format!("conflict: {msg}"),
+        ReportError::NotFound(msg) => format!("not_found: {}", redact_sensitive(msg)),
+        ReportError::BadRequest(msg) => format!("invalid_input: {}", redact_sensitive(msg)),
+        ReportError::Validation { message, .. } => {
+            format!("schema_validation: {}", redact_sensitive(message))
+        }
+        ReportError::Conflict(msg) => format!("conflict: {}", redact_sensitive(msg)),
         ReportError::Unauthorized => "unauthorized".to_string(),
         ReportError::Forbidden(_) => "forbidden".to_string(),
         ReportError::Internal(_) => "internal_error".to_string(),
+    }
+}
+
+struct AbortOnDrop(Option<tokio::task::JoinHandle<()>>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.abort();
+        }
+    }
+}
+
+struct SyncRunGuard<'a> {
+    service: &'a AggregateSyncService,
+    settled: bool,
+}
+
+impl<'a> SyncRunGuard<'a> {
+    fn new(service: &'a AggregateSyncService) -> Self {
+        Self {
+            service,
+            settled: false,
+        }
+    }
+
+    fn mark_settled(&mut self) {
+        self.settled = true;
+    }
+}
+
+impl Drop for SyncRunGuard<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            let mut st = self.service.status.write().unwrap();
+            st.running = false;
+            if st.last_status == "running" {
+                st.last_status = "failed".to_string();
+                st.last_error =
+                    Some("cancelled: aggregate sync interrupted before settlement".into());
+            }
+        }
+    }
+}
+
+fn shutdown_requested(shutdown: Option<&watch::Receiver<bool>>) -> bool {
+    match shutdown {
+        Some(rx) => *rx.borrow() || rx.has_changed().is_err(),
+        None => false,
+    }
+}
+
+async fn wait_shutdown(shutdown: Option<&mut watch::Receiver<bool>>) {
+    match shutdown {
+        Some(rx) => {
+            if *rx.borrow() {
+                return;
+            }
+            let _ = rx.changed().await;
+        }
+        None => std::future::pending::<()>().await,
     }
 }
 
@@ -497,6 +616,7 @@ pub struct AggregateSyncService {
     wilson: Arc<dyn WilsonSource>,
     max_scan_rows: usize,
     run_timeout: Duration,
+    lock_ttl_secs: u64,
     run_mutex: Mutex<()>,
     status: RwLock<SyncStatusRecord>,
 }
@@ -512,38 +632,98 @@ impl AggregateSyncService {
             wilson,
             max_scan_rows: settings.max_scan_rows,
             run_timeout: Duration::from_secs(settings.aggregate_sync_run_timeout_secs.max(1)),
+            lock_ttl_secs: LOCK_TTL_SECS,
             run_mutex: Mutex::new(()),
             status: RwLock::new(SyncStatusRecord::from_settings(settings)),
         }
+    }
+
+    /// Test helper for verifying lease loss/expiry fencing with short distributed lock TTLs.
+    pub fn with_lock_ttl_secs(mut self, lock_ttl_secs: u64) -> Self {
+        self.lock_ttl_secs = lock_ttl_secs.max(1);
+        self
     }
 
     pub fn status(&self) -> AggregateSyncStatus {
         self.status.read().unwrap().snapshot(Utc::now())
     }
 
+    async fn ensure_lock_owned(&self, lock_key: &str, lock_token: &str) -> Result<(), ReportError> {
+        match self
+            .datasets
+            .stores()
+            .cache
+            .renew_lock(lock_key, lock_token, self.lock_ttl_secs)
+            .await
+        {
+            LockState::Acquired => Ok(()),
+            LockState::Busy => Err(ReportError::Conflict(
+                "aggregate sync lock ownership transferred to another worker".into(),
+            )),
+            LockState::Unavailable => Err(ReportError::Unavailable(
+                "aggregate sync distributed lock unavailable or expired before completion".into(),
+            )),
+        }
+    }
+
     /// Runs one serialized, distributed-locked Domain+Wilson aggregate snapshot cycle.
     pub async fn sync_project(&self, project: &str) -> Result<AggregateSyncResult, ReportError> {
+        self.sync_project_internal(project, None).await
+    }
+
+    /// Runs one cycle while observing scheduler shutdown notifications cooperatively.
+    pub async fn sync_project_until(
+        &self,
+        project: &str,
+        shutdown: &mut watch::Receiver<bool>,
+    ) -> Result<AggregateSyncResult, ReportError> {
+        self.sync_project_internal(project, Some(shutdown)).await
+    }
+
+    async fn sync_project_internal(
+        &self,
+        project: &str,
+        shutdown: Option<&mut watch::Receiver<bool>>,
+    ) -> Result<AggregateSyncResult, ReportError> {
         let project = project.trim();
         if project.is_empty() {
             return Err(ReportError::BadRequest(
                 "aggregate sync project slug cannot be empty".into(),
             ));
         }
+        if shutdown_requested(shutdown.as_deref()) {
+            return Err(ReportError::Unavailable(
+                "aggregate sync cancelled during shutdown".into(),
+            ));
+        }
 
         let _in_process_guard = self.run_mutex.lock().await;
         let lock_key = format!("aggregate_sync:{project}");
         let lock_token = uuid::Uuid::new_v4().to_string();
-        if self
+        match self
             .datasets
             .stores()
             .cache
-            .try_lock(&lock_key, &lock_token, LOCK_TTL_SECS)
+            .try_lock(&lock_key, &lock_token, self.lock_ttl_secs)
             .await
-            == LockState::Busy
         {
-            return Ok(AggregateSyncResult::SkippedBusy {
-                reason: "another aggregate sync worker holds the lock".to_string(),
-            });
+            LockState::Acquired => {}
+            LockState::Busy => {
+                return Ok(AggregateSyncResult::SkippedBusy {
+                    reason: "another aggregate sync worker holds the lock".to_string(),
+                });
+            }
+            LockState::Unavailable => {
+                let err =
+                    ReportError::Unavailable("distributed aggregate sync lock unavailable".into());
+                let mut st = self.status.write().unwrap();
+                st.running = false;
+                st.project = Some(project.to_string());
+                st.last_attempt_at = Some(Utc::now().to_rfc3339());
+                st.last_status = "failed".to_string();
+                st.last_error = Some(sanitize_error(&err));
+                return Err(err);
+            }
         }
 
         let attempt_time = Utc::now().to_rfc3339();
@@ -554,21 +734,48 @@ impl AggregateSyncService {
             st.last_attempt_at = Some(attempt_time);
             st.last_status = "running".to_string();
         }
+        let mut run_guard = SyncRunGuard::new(self);
 
-        // Enforce a finite overall cycle budget; dropping the timed-out future cancels in-flight reads.
-        let timed = tokio::time::timeout(self.run_timeout, self.run_locked(project)).await;
-        let run_res = match timed {
-            Ok(inner) => inner,
-            Err(_) => Err(ReportError::Unavailable(format!(
-                "aggregate sync cycle exceeded {}s deadline",
-                self.run_timeout.as_secs()
-            ))),
+        let renew_every = Duration::from_secs((self.lock_ttl_secs / 3).max(1));
+        let cache = self.datasets.stores().cache.clone();
+        let renew_key = lock_key.clone();
+        let renew_tok = lock_token.clone();
+        let renew_ttl = self.lock_ttl_secs;
+        let _renew_task = AbortOnDrop(Some(tokio::spawn(async move {
+            let mut interval = tokio::time::interval(renew_every);
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                if cache.renew_lock(&renew_key, &renew_tok, renew_ttl).await != LockState::Acquired
+                {
+                    break;
+                }
+            }
+        })));
+
+        let run_deadline = self.run_timeout;
+        let run_res = tokio::select! {
+            biased;
+            _ = wait_shutdown(shutdown) => {
+                Err(ReportError::Unavailable("aggregate sync cancelled during shutdown".into()))
+            }
+            timed = tokio::time::timeout(run_deadline, self.run_locked(project, &lock_key, &lock_token)) => {
+                match timed {
+                    Ok(inner) => inner,
+                    Err(_) => Err(ReportError::Unavailable(format!(
+                        "aggregate sync cycle exceeded {}s deadline",
+                        run_deadline.as_secs()
+                    ))),
+                }
+            }
         };
-        self.datasets
-            .stores()
-            .cache
-            .unlock(&lock_key, &lock_token)
-            .await;
+        drop(_renew_task);
+
+        let _ = tokio::time::timeout(
+            Duration::from_secs(2),
+            self.datasets.stores().cache.unlock(&lock_key, &lock_token),
+        )
+        .await;
 
         let now = Utc::now();
         {
@@ -625,13 +832,18 @@ impl AggregateSyncService {
                 }
             }
         }
+        run_guard.mark_settled();
         run_res.map(|(res, _)| res)
     }
 
     async fn run_locked(
         &self,
         project: &str,
+        lock_key: &str,
+        lock_token: &str,
     ) -> Result<(AggregateSyncResult, Option<String>), ReportError> {
+        self.ensure_lock_owned(lock_key, lock_token).await?;
+
         // Preflight target project and published schema v1 before fetching external sources.
         let db = &self.datasets.stores().db;
         catalog::active_project(db, project).await?;
@@ -660,6 +872,7 @@ impl AggregateSyncService {
         let (rows, counts) = build_aggregate_snapshot_rows(&domain_inputs, &wilson_inputs)?;
         let digest = snapshot_content_digest(&rows);
 
+        self.ensure_lock_owned(lock_key, lock_token).await?;
         let existing = self
             .datasets
             .stores()
@@ -701,6 +914,7 @@ impl AggregateSyncService {
 
         let mut created_total = 0usize;
         for chunk in data_records.chunks(MAX_BATCH) {
+            self.ensure_lock_owned(lock_key, lock_token).await?;
             let outcome = ingest::ingest(
                 &self.datasets,
                 project,
@@ -717,7 +931,8 @@ impl AggregateSyncService {
             created_total += outcome.outcome.created;
         }
 
-        // Write completion marker strictly last: partial batch failures leave prior generation active.
+        // Fence lock ownership again strictly before publishing completion marker.
+        self.ensure_lock_owned(lock_key, lock_token).await?;
         let marker_outcome = ingest::ingest(
             &self.datasets,
             project,
@@ -759,8 +974,8 @@ pub fn spawn_scheduler(
         loop {
             tokio::select! {
                 biased;
-                _ = shutdown.changed() => {
-                    if *shutdown.borrow() {
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
                         tracing::info!(project = %project, "aggregate sync scheduler stopping gracefully");
                         break;
                     }
@@ -769,9 +984,12 @@ pub fn spawn_scheduler(
                     if *shutdown.borrow() {
                         break;
                     }
-                    match sync.sync_project(&project).await {
+                    match sync.sync_project_until(&project, &mut shutdown).await {
                         Ok(res) => tracing::info!(project = %project, result = ?res, "aggregate sync tick finished"),
-                        Err(err) => tracing::warn!(project = %project, error = %err, "aggregate sync tick failed; preserving last good snapshot"),
+                        Err(err) => tracing::warn!(project = %project, error = %sanitize_error(&err), "aggregate sync tick failed; preserving last good snapshot"),
+                    }
+                    if *shutdown.borrow() {
+                        break;
                     }
                 }
             }
