@@ -20,4 +20,9 @@ pub enum Commands {
     },
     /// Explicitly create and publish the canonical templates required by the technical aggregate catalog.
     PublishAggregateVisualTemplates,
+    /// Run one Domain + Wilson -> Reports aggregate snapshot sync cycle and exit.
+    SyncAggregateSnapshots {
+        #[arg(long, env = "AGGREGATE_SYNC_PROJECT")]
+        project: String,
+    },
 }

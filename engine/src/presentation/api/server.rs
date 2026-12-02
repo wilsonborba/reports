@@ -13,7 +13,9 @@ use super::{admin, docs::ApiDoc, embeds, public, viewer};
 use crate::core::config::Settings;
 use crate::core::error::ReportError;
 use crate::dal::domain_api::HttpDomain;
+use crate::dal::wilson_api::{HttpWilson, WilsonSource};
 use crate::dal::{CouchDocuments, Db, RedisCache, Stores};
+use crate::domain::aggregate_sync::{spawn_scheduler, AggregateSyncService};
 use crate::domain::auth::ServiceKeyRing;
 use crate::domain::datasets::service::CacheCounters;
 use crate::domain::datasets::DatasetService;
@@ -21,14 +23,39 @@ use crate::domain::datasets::DatasetService;
 pub struct AppState {
     pub stores: Stores,
     pub datasets: Arc<DatasetService>,
+    pub wilson: Arc<dyn WilsonSource>,
+    pub aggregate_sync: Arc<AggregateSyncService>,
     pub keys: ServiceKeyRing,
     pub settings: Settings,
 }
 
 impl AppState {
     pub fn new(stores: Stores, settings: &Settings) -> Arc<Self> {
+        let wilson: Arc<dyn WilsonSource> = Arc::new(
+            HttpWilson::new(
+                &settings.wilson_api_url,
+                std::time::Duration::from_millis(settings.aggregate_source_timeout_ms),
+            )
+            .expect("Wilson HTTP client"),
+        );
+        Self::new_with_wilson(stores, settings, wilson)
+    }
+
+    pub fn new_with_wilson(
+        stores: Stores,
+        settings: &Settings,
+        wilson: Arc<dyn WilsonSource>,
+    ) -> Arc<Self> {
+        let datasets = Arc::new(DatasetService::new(stores.clone(), settings));
+        let aggregate_sync = Arc::new(AggregateSyncService::new(
+            datasets.clone(),
+            wilson.clone(),
+            settings,
+        ));
         Arc::new(Self {
-            datasets: Arc::new(DatasetService::new(stores.clone(), settings)),
+            datasets,
+            wilson,
+            aggregate_sync,
             keys: ServiceKeyRing::new(&settings.service_api_key, &settings.api_keys),
             settings: settings.clone(),
             stores,
@@ -180,6 +207,7 @@ fn admin_routes(with_reads: bool) -> Router<Arc<AppState>> {
             post(admin::retire_schema),
         )
         .route("/ingest/:schema", post(admin::ingest_records))
+        .route("/aggregates/sync", post(admin::sync_project_aggregates))
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -294,9 +322,34 @@ pub async fn run_server(settings: Settings) -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     let state = AppState::new(stores, &settings);
     tracing::info!("service keys: {}", state.keys.names().join(", "));
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let sync_handle =
+        if settings.aggregate_sync_enabled && !settings.aggregate_sync_project.trim().is_empty() {
+            tracing::info!(
+                project = %settings.aggregate_sync_project.trim(),
+                interval_minutes = settings.aggregate_sync_interval_minutes,
+                "starting automated Domain+Wilson aggregate snapshot scheduler"
+            );
+            Some(spawn_scheduler(
+                state.aggregate_sync.clone(),
+                settings.aggregate_sync_project.trim().to_string(),
+                settings.aggregate_sync_interval_minutes,
+                shutdown_rx,
+            ))
+        } else {
+            None
+        };
     let addr: SocketAddr = format!("{}:{}", settings.server_host, settings.server_port).parse()?;
     tracing::info!("Reports engine listening on http://{addr} (OpenAPI at /openapi.json)");
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, router(state)).await?;
+    axum::serve(listener, router(state))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    let _ = shutdown_tx.send(true);
+    if let Some(handle) = sync_handle {
+        let _ = handle.await;
+    }
     Ok(())
 }

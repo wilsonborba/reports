@@ -23,6 +23,20 @@ async fn main() -> anyhow::Result<()> {
             db.pool.close().await;
             println!("Aggregate visual template prerequisites are ready.");
         }
+        Commands::SyncAggregateSnapshots { project } => {
+            reports::core::logs::init(&settings, reports::core::logs::sender());
+            let stores = reports::presentation::api::server::production_stores(&settings)
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            let state = reports::presentation::api::server::AppState::new(stores, &settings);
+            let outcome = state
+                .aggregate_sync
+                .sync_project(&project)
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            println!("{}", serde_json::to_string(&outcome)?);
+            state.stores.db.pool.close().await;
+        }
     }
     Ok(())
 }
