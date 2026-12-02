@@ -1264,58 +1264,121 @@ async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
     drop(setup_state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
     let notify = Arc::new(tokio::sync::Notify::new());
     let notify_sig = notify.clone();
 
+    // Phase A: Active background scheduler enters SlowDomain::aggregate_inputs and cancels cleanly at signal onset.
     let server_task = tokio::spawn(serve_listener_until(
-        stores,
-        settings,
-        wilson,
+        stores.clone(),
+        settings.clone(),
+        wilson.clone(),
         listener,
         async move {
             notify_sig.notified().await;
         },
     ));
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !*entered_rx.borrow() {
+            entered_rx.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("scheduler must enter SlowDomain before shutdown");
+    notify.notify_one();
+    tokio::time::timeout(Duration::from_secs(3), server_task)
+        .await
+        .expect("scheduler serve_listener_until must finish promptly after shutdown signal")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cache
+            .try_lock(&format!("aggregate_sync:{PROJECT}"), "probe-a", 10)
+            .await,
+        LockState::Acquired
+    );
+    cache
+        .unlock(&format!("aggregate_sync:{PROJECT}"), "probe-a")
+        .await;
+    assert_eq!(
+        docs.load_records(PROJECT, AGGREGATE_SCHEMA, 100)
+            .await
+            .unwrap()
+            .len(),
+        0
+    );
 
-    // Wait deterministically until SlowDomain::aggregate_inputs is actually active and blocking.
-    while !*entered_rx.borrow() {
-        entered_rx.changed().await.unwrap();
-    }
+    // Phase B: Active HTTP sync enters SlowDomain::aggregate_inputs and returns 503 cancelled promptly at signal onset.
+    let (http_entered_tx, mut http_entered_rx) = tokio::sync::watch::channel(false);
+    let stores_http = Stores {
+        db,
+        docs: docs.clone(),
+        cache: cache.clone(),
+        domain: Arc::new(SlowDomain {
+            entered_tx: Arc::new(http_entered_tx),
+        }),
+    };
+    let mut http_settings = settings;
+    http_settings.aggregate_sync_enabled = false;
+    let listener2 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr2 = listener2.local_addr().unwrap();
+    let notify2 = Arc::new(tokio::sync::Notify::new());
+    let notify_sig2 = notify2.clone();
 
-    // Fire an active HTTP sync request alongside the blocked scheduler cycle.
+    let server_task2 = tokio::spawn(serve_listener_until(
+        stores_http,
+        http_settings,
+        wilson,
+        listener2,
+        async move {
+            notify_sig2.notified().await;
+        },
+    ));
+
     let client = reqwest::Client::new();
     let http_task = tokio::spawn(async move {
         client
             .post(format!(
-                "http://{addr}/projects/{PROJECT}/admin/aggregates/sync"
+                "http://{addr2}/projects/{PROJECT}/admin/aggregates/sync"
             ))
             .header("x-reports-service-key", SERVICE_KEY)
             .send()
             .await
     });
-    tokio::task::yield_now().await;
-    notify.notify_one();
 
-    // Both server/scheduler shutdown and active HTTP request must unwind promptly at signal onset.
-    tokio::time::timeout(Duration::from_secs(3), server_task)
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !*http_entered_rx.borrow() {
+            http_entered_rx.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("HTTP /admin/aggregates/sync must enter SlowDomain before shutdown");
+    notify2.notify_one();
+
+    let http_resp = tokio::time::timeout(Duration::from_secs(3), http_task)
         .await
-        .expect("serve_listener_until must finish promptly after shutdown signal")
+        .expect("in-flight HTTP sync must finish promptly at signal onset")
+        .unwrap()
+        .expect("HTTP sync must return a complete HTTP response before closing");
+    assert_eq!(http_resp.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    let err_body = http_resp.text().await.unwrap();
+    assert!(
+        err_body.contains("cancelled"),
+        "expected cancelled error response, got: {err_body}"
+    );
+
+    tokio::time::timeout(Duration::from_secs(3), server_task2)
+        .await
+        .expect("serve_listener_until must finish promptly after HTTP drain")
         .unwrap()
         .unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(3), http_task)
-        .await
-        .expect("in-flight HTTP sync must drain promptly after signal onset")
-        .unwrap();
-
     assert_eq!(
         cache
-            .try_lock(&format!("aggregate_sync:{PROJECT}"), "probe", 10)
+            .try_lock(&format!("aggregate_sync:{PROJECT}"), "probe-b", 10)
             .await,
         LockState::Acquired
     );
     cache
-        .unlock(&format!("aggregate_sync:{PROJECT}"), "probe")
+        .unlock(&format!("aggregate_sync:{PROJECT}"), "probe-b")
         .await;
     assert_eq!(
         docs.load_records(PROJECT, AGGREGATE_SCHEMA, 100)
