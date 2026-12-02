@@ -62,6 +62,7 @@ async fn setup_real_aggregate_catalog_for(app: &Router, state: &AppState, projec
 
     let call = |method: &str, path: String, body: Value| {
         let app = app.clone();
+        let method = axum::http::Method::from_bytes(method.as_bytes()).unwrap();
         async move {
             let req = axum::http::Request::builder()
                 .method(method)
