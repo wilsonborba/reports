@@ -40,6 +40,10 @@ struct PageQuery {
 }
 
 async fn setup_real_aggregate_catalog(app: &Router, state: &AppState) {
+    setup_real_aggregate_catalog_for(app, state, PROJECT).await;
+}
+
+async fn setup_real_aggregate_catalog_for(app: &Router, state: &AppState, project: &str) {
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -78,8 +82,8 @@ async fn setup_real_aggregate_catalog(app: &Router, state: &AppState) {
 
     let (s, b) = call(
         "PUT",
-        format!("/projects/{PROJECT}/admin/project"),
-        json!({"name": {"en": "Domain"}}),
+        format!("/projects/{project}/admin/project"),
+        json!({"name": {"en": format!("Project {project}")}}),
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{b}");
@@ -90,7 +94,7 @@ async fn setup_real_aggregate_catalog(app: &Router, state: &AppState) {
     let schema = &bundle["schema"];
     let (s, b) = call(
         "POST",
-        format!("/projects/{PROJECT}/admin/schemas"),
+        format!("/projects/{project}/admin/schemas"),
         json!({"schema_name": schema["schema_name"], "fields": schema["fields"]}),
     )
     .await;
@@ -98,7 +102,7 @@ async fn setup_real_aggregate_catalog(app: &Router, state: &AppState) {
     let (s, b) = call(
         "POST",
         format!(
-            "/projects/{PROJECT}/admin/schemas/{}/versions/{}/publish",
+            "/projects/{project}/admin/schemas/{}/versions/{}/publish",
             schema["schema_name"].as_str().unwrap(),
             schema["version"]
         ),
@@ -111,7 +115,7 @@ async fn setup_real_aggregate_catalog(app: &Router, state: &AppState) {
     let datasets = bundle["datasets"].as_array().unwrap();
     let (s, b) = call(
         "PUT",
-        format!("/projects/{PROJECT}/admin/reports/{REPORT_ID}"),
+        format!("/projects/{project}/admin/reports/{REPORT_ID}"),
         json!({
             "title": report["title"],
             "visibility": report["visibility"],
@@ -125,21 +129,21 @@ async fn setup_real_aggregate_catalog(app: &Router, state: &AppState) {
         let id = ds["id"].as_str().unwrap();
         let (s, b) = call(
             "POST",
-            format!("/projects/{PROJECT}/admin/calculations"),
+            format!("/projects/{project}/admin/calculations"),
             json!({"calculation_id": id, "definition": ds["calculation"]}),
         )
         .await;
         assert_eq!(s, StatusCode::CREATED, "{b}");
         let (s, b) = call(
             "POST",
-            format!("/projects/{PROJECT}/admin/calculations/{id}/versions/1/publish"),
+            format!("/projects/{project}/admin/calculations/{id}/versions/1/publish"),
             json!({}),
         )
         .await;
         assert_eq!(s, StatusCode::OK, "{b}");
         let (s, b) = call(
             "PUT",
-            format!("/projects/{PROJECT}/admin/reports/{REPORT_ID}/datasets/{id}"),
+            format!("/projects/{project}/admin/reports/{REPORT_ID}/datasets/{id}"),
             json!({
                 "data_tier": "real",
                 "visibility": "public",
@@ -151,14 +155,14 @@ async fn setup_real_aggregate_catalog(app: &Router, state: &AppState) {
         assert_eq!(s, StatusCode::OK, "{b}");
         let (s, b) = call(
             "PUT",
-            format!("/projects/{PROJECT}/admin/reports/{REPORT_ID}/datasets/{id}/visual"),
+            format!("/projects/{project}/admin/reports/{REPORT_ID}/datasets/{id}/visual"),
             ds["visual_binding"].clone(),
         )
         .await;
         assert_eq!(s, StatusCode::OK, "{b}");
         let (s, b) = call(
             "PUT",
-            format!("/projects/{PROJECT}/admin/reports/{REPORT_ID}/datasets/{id}/meta"),
+            format!("/projects/{project}/admin/reports/{REPORT_ID}/datasets/{id}/meta"),
             ds["meta"].clone(),
         )
         .await;
@@ -1129,29 +1133,19 @@ async fn project_admin_status_is_isolated_between_projects() {
     let b_res = state.aggregate_sync.sync_project(PROJECT).await.unwrap();
     assert!(matches!(b_res, AggregateSyncResult::Published { .. }));
 
-    // Provision project A (`proj-a`) and make ALICE admin ONLY of `proj-a`.
-    for (method, uri, body) in [
-        (
-            "PUT",
-            "/projects/proj-a/admin/project",
-            json!({"name": {"en": "Proj A"}}),
-        ),
-        (
-            "PUT",
-            &format!("/projects/proj-a/admin/roles/{ALICE}"),
-            json!({"is_project_admin": true}),
-        ),
-    ] {
-        let req = axum::http::Request::builder()
-            .method(method)
-            .uri(uri)
-            .header("x-reports-service-key", SERVICE_KEY)
-            .header("content-type", "application/json")
-            .body(axum::body::Body::from(body.to_string()))
-            .unwrap();
-        let resp = app.clone().oneshot(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-    }
+    // Provision project A (`proj-a`) with published aggregate_snapshot schema v1 and make ALICE admin ONLY of `proj-a`.
+    setup_real_aggregate_catalog_for(&app, &state, "proj-a").await;
+    let req = axum::http::Request::builder()
+        .method("PUT")
+        .uri(format!("/projects/proj-a/admin/roles/{ALICE}"))
+        .header("x-reports-service-key", SERVICE_KEY)
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(
+            json!({"is_project_admin": true}).to_string(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
 
     // Hold lock on `proj-a` externally and call A's sync endpoint as A-only admin ALICE.
     assert_eq!(
@@ -1183,7 +1177,8 @@ async fn project_admin_status_is_isolated_between_projects() {
     assert_eq!(body["status"]["source_observed_at"], Value::Null);
     cache.unlock("aggregate_sync:proj-a", "other").await;
 
-    // Failed A run also must never inherit project B's last snapshot/lineage/counts.
+    // Failed A run passes schema preflight, hits upstream Wilson failure (503), and never inherits project B's history.
+    let wilson_calls_before = wilson.calls.load(std::sync::atomic::Ordering::SeqCst);
     *wilson.inputs.lock().unwrap() = None;
     let fail_req = axum::http::Request::builder()
         .method("POST")
@@ -1193,6 +1188,10 @@ async fn project_admin_status_is_isolated_between_projects() {
         .unwrap();
     let fail_resp = app.clone().oneshot(fail_req).await.unwrap();
     assert_eq!(fail_resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        wilson.calls.load(std::sync::atomic::Ordering::SeqCst) > wilson_calls_before,
+        "upstream failure phase must actually invoke upstream source"
+    );
     let a_status = state.aggregate_sync.status_for_project("proj-a");
     assert_eq!(a_status.project.as_deref(), Some("proj-a"));
     assert_eq!(a_status.last_status, "failed");
@@ -1206,7 +1205,9 @@ async fn project_admin_status_is_isolated_between_projects() {
 
 #[tokio::test]
 async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
-    struct SlowDomain;
+    struct SlowDomain {
+        entered_tx: Arc<tokio::sync::watch::Sender<bool>>,
+    }
     #[async_trait::async_trait]
     impl DomainSource for SlowDomain {
         async fn list_projects(
@@ -1225,6 +1226,7 @@ async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
         async fn aggregate_inputs(
             &self,
         ) -> Result<DomainAggregateInputs, reports::core::error::ReportError> {
+            let _ = self.entered_tx.send(true);
             tokio::time::sleep(Duration::from_secs(30)).await;
             Ok(DomainAggregateInputs::default())
         }
@@ -1238,11 +1240,14 @@ async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
     let cache = Arc::new(reports::dal::MemoryCache::default());
     let wilson = Arc::new(StaticWilson::default());
     *wilson.inputs.lock().unwrap() = Some(sample_wilson_inputs());
+    let (entered_tx, mut entered_rx) = tokio::sync::watch::channel(false);
     let stores = Stores {
         db: db.clone(),
         docs: docs.clone(),
         cache: cache.clone(),
-        domain: Arc::new(SlowDomain),
+        domain: Arc::new(SlowDomain {
+            entered_tx: Arc::new(entered_tx),
+        }),
     };
     let settings = Settings {
         environment: "test".into(),
@@ -1273,7 +1278,12 @@ async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
         },
     ));
 
-    // Fire an active HTTP sync request alongside the running background scheduler.
+    // Wait deterministically until SlowDomain::aggregate_inputs is actually active and blocking.
+    while !*entered_rx.borrow() {
+        entered_rx.changed().await.unwrap();
+    }
+
+    // Fire an active HTTP sync request alongside the blocked scheduler cycle.
     let client = reqwest::Client::new();
     let http_task = tokio::spawn(async move {
         client
@@ -1284,8 +1294,7 @@ async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
             .send()
             .await
     });
-
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    tokio::task::yield_now().await;
     notify.notify_one();
 
     // Both server/scheduler shutdown and active HTTP request must unwind promptly at signal onset.
