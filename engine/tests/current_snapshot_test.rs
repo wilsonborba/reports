@@ -587,6 +587,21 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+    reports::dal::templates::ensure_aggregate_visual_templates(&t.state.stores.db)
+        .await
+        .unwrap();
+    reports::dal::templates::ensure_aggregate_visual_templates(&t.state.stores.db)
+        .await
+        .unwrap();
+    let (status, templates) = t.get(&format!("/projects/{PROJECT}/templates"), &[]).await;
+    assert_eq!(status, StatusCode::OK, "{templates}");
+    for id in ["horizontal_bar", "stacked_bar", "donut"] {
+        assert!(templates["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|template| { template["template_id"] == id && template["version"] == 1 }));
+    }
 
     // Publish schema from bundle.
     let schema = &bundle["schema"];
@@ -614,7 +629,7 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Publish technical-aggregates report & all 7 calculations/cards/meta.
+    // Publish technical-aggregates report & all eight calculations/cards/meta.
     let report = &bundle["report"];
     let report_id = report["id"].as_str().unwrap();
     let (status, body) = t
@@ -623,15 +638,16 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
             &format!("/projects/{PROJECT}/admin/reports/{report_id}"),
             json!({
                 "title": report["title"],
-                "visibility": report["visibility"]
+                "visibility": report["visibility"],
+                "metadata": {"card_order": bundle["datasets"].as_array().unwrap().iter().map(|ds| ds["id"].clone()).collect::<Vec<_>>()}
             }),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
     let datasets = bundle["datasets"].as_array().unwrap();
-    assert_eq!(datasets.len(), 7);
-    for (idx, ds) in datasets.iter().enumerate() {
+    assert_eq!(datasets.len(), 8);
+    for ds in datasets {
         let id = ds["id"].as_str().unwrap();
         let (status, body) = t
             .service(
@@ -656,10 +672,16 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
                 json!({
                     "visibility": "public",
                     "calculation_id": id,
-                    "calculation_version": 1,
-                    "visual": ds["visual"],
-                    "card_order": idx + 1
+                    "calculation_version": 1
                 }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (status, body) = t
+            .service(
+                "PUT",
+                &format!("/projects/{PROJECT}/admin/reports/{report_id}/datasets/{id}/visual"),
+                ds["visual_binding"].clone(),
             )
             .await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -730,12 +752,37 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
     assert_eq!(retry["created"], 0);
     assert_eq!(retry["duplicates"], 9);
 
-    // Verify public catalog report lists all 7 cards and Wilson/Domain measures render cleanly.
+    // Verify public catalog report lists all 8 cards and Wilson/Domain measures render cleanly.
     let (status, showcase) = t
         .get(&format!("/projects/{PROJECT}/showcase/{report_id}"), &[])
         .await;
     assert_eq!(status, StatusCode::OK, "{showcase}");
-    assert_eq!(showcase["cards"].as_array().unwrap().len(), 7);
+    assert_eq!(showcase["cards"].as_array().unwrap().len(), 8);
+    let expected_order = bundle["datasets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|dataset| dataset["id"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        showcase["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|card| card["dataset_id"].clone())
+            .collect::<Vec<_>>(),
+        expected_order,
+        "report metadata card_order controls public card order"
+    );
+    for dataset in bundle["datasets"].as_array().unwrap() {
+        let card = showcase["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|card| card["dataset_id"] == dataset["id"])
+            .unwrap();
+        assert_eq!(card["visual"], dataset["visual_binding"]);
+    }
 
     let (status, skill_card) = t
         .get(
@@ -759,4 +806,272 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
     );
     assert_eq!(lang_card["rows"][0]["percentage"], json!(40.0));
     assert_eq!(lang_card["rows"][1]["percentage"], json!(60.0));
+
+    let (status, global_lang_card) = t
+        .get(
+            &format!("/projects/{PROJECT}/showcase/{report_id}/cards/language-bytes-share"),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{global_lang_card}");
+    let global_rows = global_lang_card["rows"].as_array().unwrap();
+    let py = global_rows.iter().find(|r| r["key"] == "Python").unwrap();
+    let dart = global_rows.iter().find(|r| r["key"] == "Dart").unwrap();
+    assert_eq!(py["bytes"], json!(6000.0));
+    assert_eq!(py["total_bytes"], json!(10000.0));
+    assert_eq!(py["percentage"], json!(60.0));
+    assert_eq!(dart["bytes"], json!(4000.0));
+    assert_eq!(dart["total_bytes"], json!(10000.0));
+    assert_eq!(dart["percentage"], json!(40.0));
+}
+
+#[tokio::test]
+async fn causal_global_language_bytes_share_produces_exact_nine_and_ninety_one() {
+    let out = std::process::Command::new("python3")
+        .args(["../scripts/catalog/aggregates.py", "--dump-json"])
+        .output()
+        .expect("run aggregates.py --dump-json");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bundle: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let datasets = bundle["datasets"].as_array().unwrap();
+    let lang_share_ds = datasets
+        .iter()
+        .find(|ds| ds["id"] == "language-bytes-share")
+        .expect("language-bytes-share in bundle");
+
+    let t = TestApp::new().await;
+    setup(&t).await;
+
+    // Causal 2-project fixture:
+    // Project A total 100: Rust 90, Python 10
+    // Project B total 900: Python 900
+    // Global known byte share: Rust 9%, Python 91%
+    ingest_snapshot(
+        &t,
+        "languages",
+        100,
+        vec![
+            row(
+                "languages",
+                100,
+                "project_language_bytes",
+                "repo-a",
+                "Rust",
+                90,
+                Some(100),
+            ),
+            row(
+                "languages",
+                100,
+                "project_language_bytes",
+                "repo-a",
+                "Python",
+                10,
+                Some(100),
+            ),
+            row(
+                "languages",
+                100,
+                "project_language_bytes",
+                "repo-b",
+                "Python",
+                900,
+                Some(900),
+            ),
+        ],
+    )
+    .await;
+
+    t.publish_calculation(
+        PROJECT,
+        "language-bytes-share",
+        lang_share_ds["calculation"].clone(),
+    )
+    .await;
+    let (status, body) = t
+        .service(
+            "PUT",
+            &format!("/projects/{PROJECT}/admin/reports/overview/datasets/language-bytes-share"),
+            json!({
+                "visibility": "public",
+                "calculation_id": "language-bytes-share",
+                "calculation_version": 1,
+                "visual": lang_share_ds["visual"]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = t
+        .service(
+            "PUT",
+            &format!(
+                "/projects/{PROJECT}/admin/reports/overview/datasets/language-bytes-share/meta"
+            ),
+            lang_share_ds["meta"].clone(),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = t
+        .get(
+            &format!("/projects/{PROJECT}/showcase/overview/cards/language-bytes-share"),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let fields = body["fields"].as_array().unwrap();
+    let pct_field = fields
+        .iter()
+        .find(|f| f["name"] == "percentage")
+        .expect("percentage field in card");
+    assert_eq!(pct_field["label"], json!("Share"));
+    assert_eq!(pct_field["unit"], json!("%"));
+    assert_eq!(pct_field["denominator_field"], json!("total_bytes"));
+
+    let (status, body_pt) = t
+        .get(
+            &format!("/projects/{PROJECT}/showcase/overview/cards/language-bytes-share"),
+            &[("Accept-Language", "pt-BR")],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let fields_pt = body_pt["fields"].as_array().unwrap();
+    let pct_field_pt = fields_pt
+        .iter()
+        .find(|f| f["name"] == "percentage")
+        .expect("percentage field in pt card");
+    assert_eq!(pct_field_pt["label"], json!("Participação"));
+
+    let (status, body_th) = t
+        .get(
+            &format!("/projects/{PROJECT}/showcase/overview/cards/language-bytes-share"),
+            &[("Accept-Language", "th")],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let fields_th = body_th["fields"].as_array().unwrap();
+    let pct_field_th = fields_th
+        .iter()
+        .find(|f| f["name"] == "percentage")
+        .expect("percentage field in th card");
+    assert_eq!(pct_field_th["label"], json!("สัดส่วน"));
+
+    let rows = body["rows"].as_array().unwrap();
+    let py = rows.iter().find(|r| r["key"] == "Python").unwrap();
+    let rs = rows.iter().find(|r| r["key"] == "Rust").unwrap();
+    assert_eq!(py["bytes"], json!(910.0));
+    assert_eq!(py["total_bytes"], json!(1000.0));
+    assert_eq!(py["percentage"], json!(91.0));
+    assert_eq!(rs["bytes"], json!(90.0));
+    assert_eq!(rs["total_bytes"], json!(1000.0));
+    assert_eq!(rs["percentage"], json!(9.0));
+}
+
+#[tokio::test]
+async fn operational_technical_aggregates_publish_real_data_tier_separately_from_live_freshness() {
+    let t = TestApp::new().await;
+    setup(&t).await;
+
+    // 1. Initial publication without explicit data_tier: defaults to sample provenance
+    let def = json!({
+        "title": {"en": "Projects by Status"},
+        "source": SCHEMA,
+        "latest_snapshot": {
+            "order_field": "snapshot_order",
+            "complete_field": "snapshot_complete",
+            "id_field": "snapshot_id"
+        },
+        "where": [
+            {"field": "metric", "op": "eq", "value": "projects_by_status"},
+            {"field": "snapshot_complete", "op": "eq", "value": false}
+        ],
+        "stages": [{
+            "group_by": ["key"],
+            "measures": [{"name": "count", "agg": "sum", "field": "value"}]
+        }],
+        "fields": [f("key", "string"), f("count", "integer")]
+    });
+    t.publish_calculation(PROJECT, "projects-by-status", def)
+        .await;
+
+    // Default PUT (data_tier omitted): serde defaults to Sample
+    let (status, body) = t
+        .service(
+            "PUT",
+            &format!("/projects/{PROJECT}/admin/reports/overview/datasets/projects-by-status"),
+            json!({
+                "visibility": "public",
+                "calculation_id": "projects-by-status",
+                "calculation_version": 1
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = t
+        .get(
+            &format!("/projects/{PROJECT}/showcase/overview/cards/projects-by-status"),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data_tier"], "sample");
+
+    let (status, overview) = t
+        .get(&format!("/projects/{PROJECT}/showcase/overview"), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{overview}");
+    assert_eq!(overview["data_tier"], "sample");
+
+    // 2. Operational promotion: PUT with data_tier = "real"
+    let (status, body) = t
+        .service(
+            "PUT",
+            &format!("/projects/{PROJECT}/admin/reports/overview/datasets/projects-by-status"),
+            json!({
+                "data_tier": "real",
+                "visibility": "public",
+                "calculation_id": "projects-by-status",
+                "calculation_version": 1
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Meta PUT sets freshness_mode = "live"
+    let (status, meta_resp) = t
+        .service(
+            "PUT",
+            &format!("/projects/{PROJECT}/admin/reports/overview/datasets/projects-by-status/meta"),
+            json!({
+                "source": "domain",
+                "freshness_mode": "live",
+                "expected_refresh_minutes": 60
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{meta_resp}");
+
+    // 3. Verify public showcase DTO reflects real data_tier while retaining live freshness_mode
+    let (status, body) = t
+        .get(
+            &format!("/projects/{PROJECT}/showcase/overview/cards/projects-by-status"),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data_tier"], "real");
+    assert_eq!(body["meta"]["tier"], "real");
+    assert_eq!(body["meta"]["freshness_mode"], "live");
+
+    let (status, overview) = t
+        .get(&format!("/projects/{PROJECT}/showcase/overview"), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{overview}");
+    assert_eq!(overview["data_tier"], "real");
+    assert_eq!(overview["tiers"], json!(["real"]));
 }

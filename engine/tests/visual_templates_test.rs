@@ -86,6 +86,30 @@ async fn template_publish_discovery_immutability_and_card_binding() {
     assert_eq!(st, StatusCode::OK, "{published}");
     assert_eq!(published["status"], "published");
 
+    let mut gated = dataset("latency-by-model", "signed_in");
+    gated["discoverable"] = json!(true);
+    let (st, response) = t
+        .service(
+            "PUT",
+            "/projects/cortex/admin/reports/token-usage/datasets/latency-by-model",
+            gated,
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{response}");
+    let (st, response) = t
+        .service(
+            "PUT",
+            "/projects/cortex/admin/reports/token-usage/datasets/latency-by-model/visual",
+            json!({
+                "template": "bar",
+                "version": 1,
+                "mapping": { "category": ["model"], "value": ["latency"] },
+                "options": { "sort": "desc" }
+            }),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK, "{response}");
+
     // Published v1 cannot be modified; a change must be v2.
     let (st, _) = t
         .service("POST", "/projects/cortex/admin/templates", draft_v1)
@@ -140,4 +164,27 @@ async fn template_publish_discovery_immutability_and_card_binding() {
     assert_eq!(page["visual"]["version"], 1);
     assert_eq!(page["visual"]["mapping"]["category"], json!(["provider"]));
     assert_eq!(page["visual"]["options"]["sort"], "desc");
+
+    // The guest Showcase DTO carries the same binding for an inline public card.
+    let (st, showcase, _) = t
+        .call("GET", "/projects/cortex/showcase/token-usage", &[], None)
+        .await;
+    assert_eq!(st, StatusCode::OK, "{showcase}");
+    let card = showcase["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|card| card["dataset_id"] == "tokens-by-provider")
+        .unwrap();
+    assert_eq!(card["visual"], page["visual"]);
+    let gated = showcase["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|card| card["dataset_id"] == "latency-by-model")
+        .unwrap();
+    assert_eq!(gated["visual"], serde_json::Value::Null);
+    assert_eq!(gated["descriptor"], serde_json::Value::Null);
+    assert_eq!(gated["rows"], serde_json::Value::Null);
+    assert_eq!(gated["skeleton"]["action"], "login");
 }

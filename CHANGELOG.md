@@ -2,7 +2,7 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
-## [Unreleased]
+## [3.2.0] - 2026-12-05
 
 ### Features
 
@@ -28,7 +28,10 @@ All notable changes to this project are listed here. The list comes from the com
 - *(catalog)* Add science, AI, and assessment catalog templates (items 105 to 114) (#64)
 - *(reports)* Support complete aggregate snapshots
 - *(reports#70)* Add reproducible aggregate_snapshot v1 schema, technical-aggregates report, and 7 dataset/card definitions
-- *(ingest)* Merge aggregate consumer catalog definitions (#70)
+- *(reports#70)* Implement bounded dataset TTL cache, stale reload invalidation, and next-supported access
+- *(reports#70)* Add global language-bytes-share dataset and causal 9-91 test
+- *(reports)* Add bounded Domain and Wilson aggregate readers
+- *(reports)* Add unified aggregate snapshot writer, idempotence, and scheduler
 
 ### Bug fixes
 
@@ -41,15 +44,35 @@ All notable changes to this project are listed here. The list comes from the com
 - *(goldens)* Bump reports_view to 09e61b4 with real Ubuntu Sans and IBM Plex Sans Thai fonts (#55-#58)
 - *(catalog)* Update reports_view ref and KPI PDF export (#62 #63 #64)
 - *(reports)* Fix templates clippy type_complexity (#69) and bump reports_view (#62, #64)
-- *(ui)* Bind report locale to framework localization
-- *(locale)* Integrate reviewed host and embed locale binding (#65)
+- *(reports#70)* Carry source timestamp in derived cache entries and align aggregates percentage unit to %
+- *(reports#70)* Wire embed and dataset slot reload lifecycle and verify two different snapshots
+- *(reports#70)* Propagate forceRefresh to dataset fetch, localize embed retry, and add consumer reload tests
+- *(reports#70)* Reconcile existing schema and calculation versions in apply_bundle with inert fake tests
+- *(reports#70)* Normalize DatasetSpec serde defaults, enforce schema v1 pin, and bind calculation input schema version
+- *(catalog)* Bind causal 9/91 test to actual aggregates bundle and use unit-free share label
+- *(catalog#70)* Support explicit real data_tier in aggregates publication and add provenance tests
+- *(reports)* Publish and preserve visual bindings
+- *(reports)* Enforce reader pagination/language fidelity, provenance, and run deadline
+- *(reports)* Enforce writer lock fencing, clean shutdown, Unicode casefold, and redacted errors
+- *(reports)* Isolate per-project sync status and cancel sync on server shutdown signal
+- *(reports)* Own slug stream items across async_trait boundary and remove unused import
+- *(tests)* Own HTTP method in aggregate_sync_test helper closure
+- *(tests)* Verify redacted 503 shutdown contract and internal cancellation settlement
+- *(reports)* Preserve legacy access on ownership migration
 
 ### Documentation
 
 - *(changelog)* Record engine logging changes
 - *(changelog)* Record Reports shared telemetry adoption
 - *(templates)* Document template-only rendering and pin reports_view 7f001eb (#53)
-- *(changelog)* Record aggregate consumer contracts (#70)
+- *(changelog)* Record visual bindings
+
+### Tests
+
+- *(reports#70)* Decouple fake engine from normalize_spec and add causal schema pin and stale draft tests
+- *(reports#70)* Restore immutable schema v1 pin regression test
+- *(reports)* Provision proj-a schema and deterministic shutdown entry sync
+- *(reports)* Split scheduler and active HTTP cancellation proofs deterministically
 
 ### Maintenance
 
@@ -69,6 +92,8 @@ All notable changes to this project are listed here. The list comes from the com
 - Add HTTP cache isolation and visibility invalidation tests
 - Publish owner dataset records and add two-item visibility isolation route test
 - Bump reports_view to b8bc4e8 (C23 localization and learning-curve null gap)
+- Wire aggregate sync CLI, API/scheduler, freshness status, and behavioral tests
+- *(reports)* Format release sources
 
 ## [3.1.2] - 2026-10-26
 
@@ -162,3 +187,4 @@ All notable changes to this project are listed here. The list comes from the com
 
 - Promote feature/main to development for v3.0.0
 - Promote v3.0.0
+

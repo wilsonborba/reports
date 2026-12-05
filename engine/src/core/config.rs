@@ -43,6 +43,14 @@ pub struct Settings {
     pub domain_public_url: String,
     pub domain_cache_ttl_secs: u64,
     pub domain_timeout_ms: u64,
+    /// wilson_borba_api itself (server to server).
+    pub wilson_api_url: String,
+    /// Explicit enablement and target project slug for automated Domain+Wilson aggregate sync.
+    pub aggregate_sync_enabled: bool,
+    pub aggregate_sync_project: String,
+    pub aggregate_sync_interval_minutes: u64,
+    pub aggregate_source_timeout_ms: u64,
+    pub aggregate_sync_run_timeout_secs: u64,
     /// Browser used only for bounded previews of the original Flutter renderer.
     pub embed_chrome_binary: String,
 }
@@ -74,6 +82,18 @@ impl Default for Settings {
             domain_public_url: env_or("DOMAIN_PUBLIC_URL", "https://api.asodya.com/apps/domain/v1"),
             domain_cache_ttl_secs: parse_env("DOMAIN_CACHE_TTL_SECS").unwrap_or(600),
             domain_timeout_ms: parse_env("DOMAIN_TIMEOUT_MS").unwrap_or(3000),
+            wilson_api_url: env_or("WILSON_API_URL", "http://localhost:8107"),
+            aggregate_sync_enabled: parse_bool_env("AGGREGATE_SYNC_ENABLED", false),
+            aggregate_sync_project: env_or("AGGREGATE_SYNC_PROJECT", ""),
+            aggregate_sync_interval_minutes: parse_env("AGGREGATE_SYNC_INTERVAL_MINUTES")
+                .unwrap_or(60u64)
+                .max(1),
+            aggregate_source_timeout_ms: parse_env("AGGREGATE_SOURCE_TIMEOUT_MS")
+                .unwrap_or(5000u64)
+                .clamp(500, 60_000),
+            aggregate_sync_run_timeout_secs: parse_env("AGGREGATE_SYNC_RUN_TIMEOUT_SECS")
+                .unwrap_or(300u64)
+                .clamp(5, 3600),
             embed_chrome_binary: env_or("REPORTS_CHROME_BINARY", "/usr/bin/google-chrome"),
         }
     }
@@ -97,6 +117,17 @@ fn env_or(name: &str, default: &str) -> String {
 
 fn parse_env<T: std::str::FromStr>(name: &str) -> Option<T> {
     first_env(&[name]).and_then(|v| v.trim().parse().ok())
+}
+
+fn parse_bool_env(name: &str, default: bool) -> bool {
+    first_env(&[name])
+        .map(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+        .unwrap_or(default)
 }
 
 fn first_env(names: &[&str]) -> Option<String> {

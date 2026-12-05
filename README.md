@@ -72,7 +72,9 @@ Verify the restored database before starting the prior engine against it. Preser
 normalized source database until verification succeeds. Restoring into a nonempty schema
 fails. The export includes current drafts and versions. Schema 005 cannot represent them,
 so it is supported as an upgrade source only. Older inline dataset specs become published
-calculation versions during upgrade. The engine does not run migrations at startup.
+calculation versions during upgrade. The exporter refuses rows with ownership or audience
+settings the prior schema cannot represent; preserve a pre-upgrade database backup for the
+legacy cutover rollback. The engine does not run migrations at startup.
 
 To test historical upgrades, schema constraints, rollback and idempotence, set
 `REPORTS_NORMALIZED_TEST_DATABASE_URL` to an isolated PostgreSQL 16 database whose name

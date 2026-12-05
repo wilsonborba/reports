@@ -1,3 +1,4 @@
+pub mod aggregate_sync;
 pub mod auth;
 pub mod calculations;
 pub mod catalog;
@@ -12,6 +13,7 @@ pub mod render_jobs;
 pub mod reports;
 pub mod stats;
 pub mod themes;
+pub mod unicode_casefold;
 
 pub use auth::{Viewer, ViewerScope, Visibility};
 pub use guardrail::{ValidationError, ValidationViolationType};
