@@ -1,3 +1,14 @@
+## [3.2.0] - 2026-12-05
+
+### Fixes
+
+- Preserve legacy public and signed-in report access during the first ownership/audience migration, without widening restricted resources.
+- Refuse legacy rollback exports when ownership or audience settings cannot be represented by schema 006.
+
+### Features
+
+- Prepare the full aligned Reports engine catalog, normalized storage, and public visual template discovery for release.
+
 ## [Unreleased]
 
 - Format the existing Rust engine and tests with rustfmt (#67).

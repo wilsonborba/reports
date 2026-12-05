@@ -23,6 +23,13 @@ print('Isolated migration test database:',identity)
 def apply_migrations():
  result=subprocess.run([str(root/'scripts/migrate_postgres.sh')],env=dict(os.environ,DATABASE_URL=url),text=True,capture_output=True)
  if result.returncode:raise RuntimeError(result.stderr)
+def assert_legacy_export_rejects_unrepresentable_state():
+ try:
+  sql(rollback.export_sql())
+ except RuntimeError as error:
+  assert 'cannot represent' in str(error)
+ else:
+  raise AssertionError('legacy export accepted state that its target schema cannot represent')
 # A fresh database must work with the unchanged historical files as well.
 sql('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')
 apply_migrations()
@@ -41,9 +48,34 @@ for version in [6,5]:
  if version==6:
   seed+="INSERT INTO calculation_versions(project_slug,calculation_id,version,status,definition) VALUES('legacy','calculation',1,'draft',"+q(json.dumps(definition))+');\n'
   seed+="INSERT INTO datasets(project_slug,report_slug,dataset_id,calculation_id,calculation_version) VALUES('legacy','report','dataset','calculation',1);"
+  seed+="\nINSERT INTO reports(project_slug,slug,visibility) VALUES('legacy','legacy-public','public'),('legacy','legacy-signed-in','signed_in'),('legacy','legacy-restricted','restricted');"
+  seed+="\nINSERT INTO datasets(project_slug,report_slug,dataset_id,visibility,calculation_id,calculation_version) VALUES"
+  seed+="('legacy','legacy-public','dataset','public','calculation',1),('legacy','legacy-signed-in','dataset','signed_in','calculation',1),('legacy','legacy-restricted','dataset','restricted','calculation',1);"
+  seed+="\nINSERT INTO resource_grants(user_uuid,resource_type,project_slug,report_slug,card_id,granted_by) VALUES('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','report','legacy','legacy-restricted','','migration-test');"
  else:seed+="INSERT INTO datasets(project_slug,report_slug,dataset_id,spec) VALUES('legacy','report','dataset',"+q(json.dumps(definition))+');'
  sql(seed)
  apply_migrations()
+ if version==6:
+  assert sql("SELECT string_agg(slug||':'||audience,'|' ORDER BY slug) FROM reports WHERE slug LIKE 'legacy-%'")=='legacy-public:public|legacy-restricted:personal|legacy-signed-in:asodya'
+  assert sql("SELECT string_agg(report_slug||':'||audience,'|' ORDER BY report_slug) FROM datasets WHERE report_slug LIKE 'legacy-%'")=='legacy-public:public|legacy-restricted:personal|legacy-signed-in:asodya'
+  assert sql("SELECT COUNT(*) FROM resource_grants WHERE project_slug='legacy' AND report_slug='legacy-restricted'")=='1'
+  # A repeated migration must not widen a post-008 personal choice, even when
+  # the legacy visibility column still says public.
+  sql("UPDATE reports SET audience='personal' WHERE project_slug='legacy' AND slug='legacy-public'; UPDATE datasets SET audience='personal' WHERE project_slug='legacy' AND report_slug='legacy-public';")
+  apply_migrations()
+  assert sql("SELECT audience FROM reports WHERE project_slug='legacy' AND slug='legacy-public'")=='personal'
+  assert sql("SELECT audience FROM datasets WHERE project_slug='legacy' AND report_slug='legacy-public'")=='personal'
+  assert_legacy_export_rejects_unrepresentable_state()
+  assert sql("SELECT audience FROM reports WHERE project_slug='legacy' AND slug='legacy-public'")=='personal'
+  sql("UPDATE reports SET audience='public', owner_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' WHERE project_slug='legacy' AND slug='legacy-public';")
+  assert_legacy_export_rejects_unrepresentable_state()
+  assert sql("SELECT owner_id FROM reports WHERE project_slug='legacy' AND slug='legacy-public'")=='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  sql("UPDATE reports SET owner_id='' WHERE project_slug='legacy' AND slug='legacy-public';")
+  # The legacy-006 schema cannot represent this post-migration personal
+  # restriction. Keep its idempotence assertion separate from the legacy
+  # export/restore roundtrip, which only promises to preserve representable
+  # pre-008 visibility states.
+  sql("UPDATE reports SET audience='public' WHERE project_slug='legacy' AND slug='legacy-public'; UPDATE datasets SET audience='public' WHERE project_slug='legacy' AND report_slug='legacy-public';")
  assert sql("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='public' AND (data_type IN ('json','jsonb','ARRAY') OR udt_name LIKE '\\_%')")=='0'
  snap=json.loads(sql(rollback.export_sql()))
  print('v'+str(version),'exported tables',len(snap['tables']))
