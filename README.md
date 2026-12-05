@@ -42,10 +42,48 @@ scripts/migrate.sh --dry-run   # show the targets and the migration files
 scripts/migrate.sh --yes       # apply engine/migrations/*.sql and the CouchDB database/indexes
 ```
 
-Migrations hold structure only. Projects, reports and sample data are added through the
-admin API. The engine never runs DDL: at start it checks the required tables and columns
+Migration 007 converts existing catalog and calculation data into normalized rows.
+Stop engine writers before applying it. Each migration runs in one transaction.
+Applied migrations 001, 005 and 006 remain unchanged. For pre-006 databases
+with inline dataset definitions, the runner applies 007 before the historical
+006 drops those definitions. Later runs use the same idempotent migration path.
+Projects, reports and sample data are added through the admin API. The engine never runs DDL: at start it checks the required tables and columns
 and stops with a message that names `scripts/migrate.sh` when the schema is missing or
 outdated.
+
+Storage normalization replaces localized catalog fields, theme colors, report metadata,
+calculation inputs and definition components with constrained rows and parent foreign keys.
+Untyped legacy card/settings values and draft operands use scalar/property rows.
+No current PostgreSQL column stores JSON or an array. API models and cache keys stay unchanged.
+The SQLite test schema mirrors these tables. Historical schemas under test fixtures are
+prior-release evidence; they do not define the current schema.
+
+Rollback uses a separate empty database and the schema from the prior release containing
+migration 006. Keep the export private. Stop writers, then run:
+
+```bash
+# Set REPORTS_STORAGE_DATABASE_URL explicitly to the normalized source database.
+python3 scripts/storage_rollback.py --export storage-export.json
+# Set REPORTS_STORAGE_DATABASE_URL explicitly to a separate empty restoration database.
+python3 scripts/storage_rollback.py --restore storage-export.json --historical-schema prior-release-schema.sql
+```
+
+Verify the restored database before starting the prior engine against it. Preserve the
+normalized source database until verification succeeds. Restoring into a nonempty schema
+fails. The export includes current drafts and versions. Schema 005 cannot represent them,
+so it is supported as an upgrade source only. Older inline dataset specs become published
+calculation versions during upgrade. The exporter refuses rows with ownership or audience
+settings the prior schema cannot represent; preserve a pre-upgrade database backup for the
+legacy cutover rollback. The engine does not run migrations at startup.
+
+To test historical upgrades, schema constraints, rollback and idempotence, set
+`REPORTS_NORMALIZED_TEST_DATABASE_URL` to an isolated PostgreSQL 16 database whose name
+ends with `_test`. The test resets that database's public schema:
+
+```bash
+python3 scripts/test_storage_migration.py --reset-test-schema
+cargo test --manifest-path engine/Cargo.toml --test normalized_storage_test
+```
 
 ## Install and run
 
@@ -146,3 +184,114 @@ The renderer waits for the actual card to paint, has a 25-second timeout, admits
 one capture at a time, caches images in Redis for 120 seconds and checks public
 access before every response. If rendering is unavailable it returns 503 rather
 than substituting another chart. Isolated tests use a cached captured fixture.
+
+
+## Backend live logs
+
+`core/logs` provides debug, info, warning and error functions and formats each event
+as `<RFC3339 timestamp> <LEVEL> <app> <module> <message>`. Debug is development-only;
+info, warning and error are always enabled. Credentials are redacted before the same
+line is written to stderr (journald) and the bounded in-process broadcast stream.
+No local log files are created. Request logs omit queries, headers and bodies.
+
+LAN operators use `GET /logs/stream` (SSE, no backend authentication). Keep the
+service on its existing private listener. Public clients use the gateway's admin-only
+`/apps/reports/v1/logs/stream`. Slow consumers receive a `gap` event instead of
+unbounded buffering; there is no replay or persistence in this service.
+
+Only api_for_apps records streams in appdb. Its deliberate safety locks stop one
+recording after 30 minutes and purge saved rows older than 15 days. This backend
+never connects to appdb or changes its schema.
+
+Development follows `APP_ENV=development|dev|local|test`; production disables debug.
+
+## Current aggregate snapshots
+
+The `aggregate_snapshot` schema stores current producer aggregates as append-only rows.
+Schema version 1 has required fields `snapshot_id` (string), `snapshot_order` (integer),
+`snapshot_complete` (boolean), `availability` (string), `metric` (string),
+`group_key` (string), `key` (string), and `value` (integer). `denominator` is an
+optional integer. `snapshot_order` is a safe UTC epoch timestamp in microseconds.
+Every row in one logical snapshot shares its id and order. Producers post value and
+state rows first, then post exactly one `snapshot_complete=true` marker in a separate
+ingest call only after all data calls succeed. Ingest can persist earlier chunks when a
+later chunk fails, so an incomplete attempt remains invisible until its marker is written.
+A retry uses the same snapshot id, order, and row keys. A valid empty snapshot contains
+its state rows and marker but no value rows.
+
+The marker uses availability `complete`, metric `snapshot`, empty group and key, and
+value zero. Data rows use `snapshot_complete=false`. Value rows use availability
+`available`; a language state row has empty key and availability `empty` or
+`unavailable`, distinguishing a successful empty response from a missing or failed
+source. Its group key is the stable project slug. A producer reuses the same snapshot id
+and order when it retries. Idempotency keys include the schema version, snapshot id,
+metric and a hash of the natural key. New observations use a new id and a higher order,
+including when content returns to an earlier value.
+
+A calculation opts into current-state selection with:
+
+```json
+"latest_snapshot": {
+  "order_field": "snapshot_order",
+  "complete_field": "snapshot_complete",
+  "id_field": "snapshot_id"
+}
+```
+
+The engine finds the greatest `(snapshot_order, snapshot_id)` among complete markers,
+selects rows from exactly that snapshot, then applies calculation filters. The ID resolves
+equal timestamps deterministically. The calculation filters markers and selects one metric
+before grouping. An empty latest snapshot therefore cannot restore historical values.
+Calculations without `latest_snapshot` keep their existing behavior.
+
+The approved metric keys are:
+
+| Producer | Metric | Key | Group key | Value and unit |
+| --- | --- | --- | --- | --- |
+| Domain | `projects_by_status` | status | empty | project count |
+| Domain | `categories_distribution` | category | empty | distinct project count |
+| Domain | `languages_distribution` | primary language | empty | project count |
+| Domain | `project_language_bytes` | GitHub language | project slug | raw bytes; denominator is total language bytes |
+| Wilson | `skill_frequency` | skill | empty | skill occurrences |
+| Wilson | `issuer_counts` | issuer | empty | visible credential count |
+| Wilson | `certification_type_counts` | stored type | empty | visible credential count |
+
+Reports derives the language percentage as `100 * value / denominator` only when the
+denominator is positive. It keeps integer bytes and the denominator as separate measures,
+and exposes the unrounded numeric percentage with denominator semantics in dataset
+metadata. Bytes are not lines of code. Producers send no preformatted percentages or
+synthetic monthly rows.
+
+Reproducible schema, `technical-aggregates` report, and 7 dataset/card definitions live in
+`scripts/catalog/aggregates.py` (`scripts/catalog/populate_aggregates.sh --project <slug>`
+or `REPORTS_AGGREGATE_PROJECT`). When no project slug is configured, the initializer
+remains unconfigured and does not assume a deployed project slug.
+
+## Frontend observability
+
+The UI uses the shared [`screen_trail`](https://pub.dev/packages/screen_trail)
+package. Errors and usage use separate SQL-backed gateway endpoints. The gateway derives identity and IP.
+`ui/tracking_manifest.json` lists screens, stable element ids, labels, paths and
+existing-header aliases. Matching constants live in `ui/lib/core/tracking_manifest.dart`.
+
+The router observer and route listener record navigation. Root pointer handling
+records mapped clicks. Search, filters and section names record non-sensitive input.
+Save/apply callbacks record submits. Query strings and exchange artifacts are omitted.
+No chart renderer, theme shape or authentication rule changes.
+
+The header keeps its existing implementation. `ReportsTrackingRoot` maps its declared
+localized semantic labels. Explicit control metadata takes priority. This also supports
+projects where a shared header must remain unchanged. Custom language metadata follows
+LanguageScope without changing widget localization.
+
+The existing error-service interface delegates to the shared package. It keeps its
+short duplicate throttle and safe service summaries. Injected mock clients disable
+periodic delivery by default. Tests remain offline. The app detaches its tracker on
+disposal so repeated widget fixtures restore their error handlers.
+
+## Third-party map boundaries (`reports_view`)
+
+Geographic charts bundle simplified Natural Earth 1:110m admin-0 (174 countries) and
+1:10m admin-1 (77 Thailand provinces, 27 Brazil states) boundaries via `reports_view`
+(`169,864` bytes in `lib/src/geo/natural_earth_boundaries.dart`), joined by ISO 3166-1
+and ISO 3166-2 codes. Source: Natural Earth (Public Domain).

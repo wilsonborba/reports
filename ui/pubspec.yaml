@@ -28,7 +28,14 @@ environment:
 # the latest version available on pub.dev. To see which dependencies have newer
 # versions available, run `flutter pub outdated`.
 dependencies:
+  screen_trail: ^0.1.0
+  reports_view:
+    git:
+      url: https://github.com/wilsonborba/reports_view.git
+      ref: b8bc4e858e2fb0b024ca99c620bc3bf8165bc53e
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
   flutter_web_plugins:
     sdk: flutter
