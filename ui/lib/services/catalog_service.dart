@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:reports_view/reports_view.dart' show VisualTemplate;
 
 import '../models/catalog.dart';
 import '../themes/catalog_brands.dart';
@@ -60,6 +61,17 @@ class CatalogService {
     }
     final j = await _cached('reports:$project:$lang:$page:$pageSize:$query:${tier ?? ''}', () => api.getJson('/projects/$project/reports', q));
     return Paged.fromJson(j, ReportSummary.fromJson);
+  }
+
+  /// Published chart templates for a project's report cards, including slot and option contracts.
+  Future<List<VisualTemplate>> templates(String project, {required String lang}) async {
+    final j = await _cached(
+      'templates:$project:$lang',
+      () => api.getJson('/projects/$project/templates', {'kind': 'chart', 'lang': lang}),
+    );
+    return ((j['templates'] as List?) ?? const [])
+        .map((item) => VisualTemplate.fromJson(Map<String, dynamic>.from(item as Map)))
+        .toList();
   }
 
   /// Absolute URL of an image path (Domain covers are absolute already).
