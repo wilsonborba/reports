@@ -28,10 +28,12 @@ All notable changes to this project are listed here. The list comes from the com
 - *(catalog)* Add science, AI, and assessment catalog templates (items 105 to 114) (#64)
 - *(reports)* Support complete aggregate snapshots
 - *(reports#70)* Add reproducible aggregate_snapshot v1 schema, technical-aggregates report, and 7 dataset/card definitions
+- *(ingest)* Merge aggregate consumer catalog definitions (#70)
 - *(reports#70)* Implement bounded dataset TTL cache, stale reload invalidation, and next-supported access
 - *(reports#70)* Add global language-bytes-share dataset and causal 9-91 test
 - *(reports)* Add bounded Domain and Wilson aggregate readers
 - *(reports)* Add unified aggregate snapshot writer, idempotence, and scheduler
+- *(engine)* Integrate normalized Reports backend and visual catalog
 
 ### Bug fixes
 
@@ -44,6 +46,8 @@ All notable changes to this project are listed here. The list comes from the com
 - *(goldens)* Bump reports_view to 09e61b4 with real Ubuntu Sans and IBM Plex Sans Thai fonts (#55-#58)
 - *(catalog)* Update reports_view ref and KPI PDF export (#62 #63 #64)
 - *(reports)* Fix templates clippy type_complexity (#69) and bump reports_view (#62, #64)
+- *(ui)* Bind report locale to framework localization
+- *(locale)* Integrate reviewed host and embed locale binding (#65)
 - *(reports#70)* Carry source timestamp in derived cache entries and align aggregates percentage unit to %
 - *(reports#70)* Wire embed and dataset slot reload lifecycle and verify two different snapshots
 - *(reports#70)* Propagate forceRefresh to dataset fetch, localize embed retry, and add consumer reload tests
@@ -65,6 +69,8 @@ All notable changes to this project are listed here. The list comes from the com
 - *(changelog)* Record engine logging changes
 - *(changelog)* Record Reports shared telemetry adoption
 - *(templates)* Document template-only rendering and pin reports_view 7f001eb (#53)
+- *(changelog)* Record aggregate consumer contracts (#70)
+- *(changelog)* Record reviewed locale binding
 - *(changelog)* Record visual bindings
 
 ### Tests
