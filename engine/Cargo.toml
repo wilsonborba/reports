@@ -1,11 +1,12 @@
 [package]
 name = "reports"
-version = "3.1.2"
+version = "3.2.0"
 edition = "2021"
 authors = ["Wilson Borba <wilsonmatheuslimaborba@gmail.com>"]
 description = "Asodya Reports engine: headless JSON API for project reports, statistics and dashboards"
 
 [dependencies]
+regex = "1"
 clap = { version = "4.5", features = ["derive", "env"] }
 sha2 = "0.10"
 hex = "0.4"
