@@ -445,6 +445,8 @@ pub struct ShowcaseCard {
     pub can_view: bool,
     /// Fields and filters of a public card; None for a skeleton.
     pub descriptor: Option<DatasetDescriptor>,
+    /// Published visual binding for a readable public card; never exposed on a gated skeleton.
+    pub visual: Option<crate::dal::CardVisualBinding>,
     /// First rows of a public card; None for a skeleton.
     #[schema(value_type = Option<Vec<Object>>)]
     pub rows: Option<Vec<Row>>,
@@ -481,6 +483,7 @@ fn skeleton_card(d: &DatasetRecord, visibility: Visibility, lang: &str) -> Showc
         data_tier: d.data_tier,
         can_view: false,
         descriptor: None,
+        visual: None,
         rows: None,
         total_rows: None,
         skeleton: Some(Skeleton {
@@ -536,6 +539,7 @@ pub async fn showcase(
                     total_rows: Some(page.total_rows),
                     rows: Some(page.rows),
                     descriptor: Some(page.descriptor),
+                    visual: page.visual,
                     skeleton: None,
                 });
             }

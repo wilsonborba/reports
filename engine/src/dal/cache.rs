@@ -29,6 +29,8 @@ pub trait CacheStore: Send + Sync {
     /// Deletes every key in the dependency set `tag` and the set. Returns the number of keys.
     async fn invalidate_tag(&self, tag: &str) -> usize;
     async fn try_lock(&self, key: &str, token: &str, ttl_secs: u64) -> LockState;
+    /// Extends TTL only if `token` still owns `key`. Returns `Busy` if stolen or `Unavailable` if lost/offline.
+    async fn renew_lock(&self, key: &str, token: &str, ttl_secs: u64) -> LockState;
     async fn unlock(&self, key: &str, token: &str);
     async fn health(&self) -> bool;
 }
@@ -182,6 +184,30 @@ impl CacheStore for RedisCache {
         }
     }
 
+    async fn renew_lock(&self, key: &str, token: &str, ttl_secs: u64) -> LockState {
+        let Some(mut c) = self.connection().await else {
+            return LockState::Unavailable;
+        };
+        let script = Script::new(
+            "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('expire', KEYS[1], tonumber(ARGV[2])); return 1 elseif redis.call('exists', KEYS[1]) == 1 then return 0 else return -1 end",
+        );
+        let result: redis::RedisResult<i64> = script
+            .key(self.key(&format!("gate:{key}")))
+            .arg(token)
+            .arg(ttl_secs)
+            .invoke_async(&mut c)
+            .await;
+        match result {
+            Ok(1) => LockState::Acquired,
+            Ok(0) => LockState::Busy,
+            Ok(_) => LockState::Unavailable,
+            Err(e) => {
+                self.failed("renew_lock", e);
+                LockState::Unavailable
+            }
+        }
+    }
+
     async fn unlock(&self, key: &str, token: &str) {
         if let Some(mut c) = self.connection().await {
             // Deletes the lock only when this caller still owns it.
@@ -317,6 +343,22 @@ impl CacheStore for MemoryCache {
                 );
                 LockState::Acquired
             }
+        }
+    }
+
+    async fn renew_lock(&self, key: &str, token: &str, ttl_secs: u64) -> LockState {
+        if !self.online() {
+            return LockState::Unavailable;
+        }
+        let mut locks = self.locks.lock().unwrap();
+        let now = Instant::now();
+        match locks.get_mut(key) {
+            Some((holder, until)) if now < *until && holder == token => {
+                *until = now + Duration::from_secs(ttl_secs);
+                LockState::Acquired
+            }
+            Some((_, until)) if now < *until => LockState::Busy,
+            _ => LockState::Unavailable,
         }
     }
 

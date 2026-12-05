@@ -11,10 +11,12 @@ pub mod domain_api;
 pub mod embed_preview;
 pub mod fixtures;
 pub mod grants;
+pub mod http_retry;
 mod normalized;
 pub mod schemas;
 pub mod sql;
 pub mod templates;
+pub mod wilson_api;
 
 use std::sync::Arc;
 

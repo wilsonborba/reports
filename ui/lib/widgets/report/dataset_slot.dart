@@ -60,6 +60,7 @@ class _DatasetSlotState extends State<DatasetSlot> {
   Future<SlotData>? _future;
   String? _key;
   SlotData? _last;
+  String? _currentLang;
 
   /// Active card filters; they stay in session memory for the exports.
   late Map<String, String> _filters =
@@ -78,7 +79,9 @@ class _DatasetSlotState extends State<DatasetSlot> {
     // The same place on the board can show another card: take that card's own state.
     if (oldWidget.project != widget.project ||
         oldWidget.report != widget.report ||
-        oldWidget.slot.key != widget.slot.key) {
+        oldWidget.slot.key != widget.slot.key ||
+        oldWidget.slot.datasetId != widget.slot.datasetId ||
+        oldWidget.view != widget.view) {
       _filters =
           widget.initialFilters ??
           CardFilterState.instance.get(
@@ -89,10 +92,19 @@ class _DatasetSlotState extends State<DatasetSlot> {
       _filtersOpen = false;
       _asTable = widget.initialTable;
       _last = null;
+      _key = null;
+      final lang = widget.language ?? _currentLang;
+      if (lang != null && lang.isNotEmpty) {
+        _load(lang, force: true);
+      }
     }
   }
 
-  Future<SlotData> _fetch(String lang, Map<String, String> filters) async {
+  Future<SlotData> _fetch(
+    String lang,
+    Map<String, String> filters, {
+    bool forceRefresh = false,
+  }) async {
     final service = widget.service ?? ReportService.instance;
     final ids = [
       widget.slot.datasetId,
@@ -107,6 +119,7 @@ class _DatasetSlotState extends State<DatasetSlot> {
           lang: lang,
           filters: id == widget.slot.datasetId ? filters : const {},
           limit: id == widget.slot.datasetId ? 500 : 2000,
+          forceRefresh: forceRefresh,
         ),
     ]);
     return SlotData(pages.first, {
@@ -114,7 +127,8 @@ class _DatasetSlotState extends State<DatasetSlot> {
     });
   }
 
-  void _load(String lang) {
+  void _load(String lang, {bool force = false}) {
+    _currentLang = lang;
     final descriptor = widget.view.dataset(widget.slot.datasetId);
     if (descriptor == null || !descriptor.canView) {
       _future = null;
@@ -123,9 +137,9 @@ class _DatasetSlotState extends State<DatasetSlot> {
     final sorted = _filters.keys.toList()..sort();
     final key =
         '${widget.project}/${widget.report}/${widget.slot.key}/$lang/${sorted.map((k) => '$k=${_filters[k]}').join('&')}';
-    if (key == _key) return;
+    if (!force && key == _key) return;
     _key = key;
-    _future = _fetch(lang, _filters);
+    _future = _fetch(lang, _filters, forceRefresh: force);
   }
 
   /// Full view URL with the visual, the chart or table view and the card filters.
@@ -233,9 +247,29 @@ class _DatasetSlotState extends State<DatasetSlot> {
         final data = snap.hasData ? snap.data : (loading ? _last : null);
         final Widget body;
         if (snap.hasError) {
-          body = Text(
-            context.tr('error_loading'),
-            style: TextStyle(color: p.negative),
+          body = Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  context.tr('error_loading'),
+                  style: TextStyle(color: p.negative),
+                ),
+                const SizedBox(height: 8),
+                track(
+                  'dataset.error.retry',
+                  TextButton.icon(
+                    key: const Key('card_error_retry'),
+                    onPressed: () => setState(() {
+                      _key = null;
+                      _load(widget.language ?? context.langCode, force: true);
+                    }),
+                    icon: const Icon(Icons.refresh_rounded, size: 14),
+                    label: Text(context.tr('retry')),
+                  ),
+                ),
+              ],
+            ),
           );
         } else if (data == null) {
           body = const SizedBox(height: 120);

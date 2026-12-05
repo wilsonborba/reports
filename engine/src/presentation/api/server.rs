@@ -13,7 +13,9 @@ use super::{admin, docs::ApiDoc, embeds, public, viewer};
 use crate::core::config::Settings;
 use crate::core::error::ReportError;
 use crate::dal::domain_api::HttpDomain;
+use crate::dal::wilson_api::{HttpWilson, WilsonSource};
 use crate::dal::{CouchDocuments, Db, RedisCache, Stores};
+use crate::domain::aggregate_sync::{spawn_scheduler, AggregateSyncService};
 use crate::domain::auth::ServiceKeyRing;
 use crate::domain::datasets::service::CacheCounters;
 use crate::domain::datasets::DatasetService;
@@ -21,17 +23,57 @@ use crate::domain::datasets::DatasetService;
 pub struct AppState {
     pub stores: Stores,
     pub datasets: Arc<DatasetService>,
+    pub wilson: Arc<dyn WilsonSource>,
+    pub aggregate_sync: Arc<AggregateSyncService>,
     pub keys: ServiceKeyRing,
     pub settings: Settings,
+    pub shutdown_tx: Arc<tokio::sync::watch::Sender<bool>>,
+    pub shutdown: tokio::sync::watch::Receiver<bool>,
 }
 
 impl AppState {
     pub fn new(stores: Stores, settings: &Settings) -> Arc<Self> {
+        let wilson: Arc<dyn WilsonSource> = Arc::new(
+            HttpWilson::new(
+                &settings.wilson_api_url,
+                std::time::Duration::from_millis(settings.aggregate_source_timeout_ms),
+            )
+            .expect("Wilson HTTP client"),
+        );
+        Self::new_with_wilson(stores, settings, wilson)
+    }
+
+    pub fn new_with_wilson(
+        stores: Stores,
+        settings: &Settings,
+        wilson: Arc<dyn WilsonSource>,
+    ) -> Arc<Self> {
+        let (shutdown_tx, _) = tokio::sync::watch::channel(false);
+        Self::new_with_wilson_and_shutdown(stores, settings, wilson, Arc::new(shutdown_tx))
+    }
+
+    pub fn new_with_wilson_and_shutdown(
+        stores: Stores,
+        settings: &Settings,
+        wilson: Arc<dyn WilsonSource>,
+        shutdown_tx: Arc<tokio::sync::watch::Sender<bool>>,
+    ) -> Arc<Self> {
+        let datasets = Arc::new(DatasetService::new(stores.clone(), settings));
+        let aggregate_sync = Arc::new(AggregateSyncService::new(
+            datasets.clone(),
+            wilson.clone(),
+            settings,
+        ));
+        let shutdown = shutdown_tx.subscribe();
         Arc::new(Self {
-            datasets: Arc::new(DatasetService::new(stores.clone(), settings)),
+            datasets,
+            wilson,
+            aggregate_sync,
             keys: ServiceKeyRing::new(&settings.service_api_key, &settings.api_keys),
             settings: settings.clone(),
             stores,
+            shutdown_tx,
+            shutdown,
         })
     }
 }
@@ -180,6 +222,7 @@ fn admin_routes(with_reads: bool) -> Router<Arc<AppState>> {
             post(admin::retire_schema),
         )
         .route("/ingest/:schema", post(admin::ingest_records))
+        .route("/aggregates/sync", post(admin::sync_project_aggregates))
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
@@ -282,6 +325,83 @@ pub async fn production_stores(settings: &Settings) -> Result<Stores, ReportErro
     })
 }
 
+#[cfg(unix)]
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
+}
+
+#[cfg(not(unix))]
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+/// Serves on an already-bound listener, broadcasts shutdown at signal onset, and joins the scheduler on every exit path.
+pub async fn serve_listener_until<F>(
+    stores: Stores,
+    settings: Settings,
+    wilson: Arc<dyn WilsonSource>,
+    listener: tokio::net::TcpListener,
+    signal: F,
+) -> anyhow::Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let shutdown_tx = Arc::new(tokio::sync::watch::channel(false).0);
+    let state =
+        AppState::new_with_wilson_and_shutdown(stores, &settings, wilson, shutdown_tx.clone());
+    tracing::info!("service keys: {}", state.keys.names().join(", "));
+
+    let sync_handle =
+        if settings.aggregate_sync_enabled && !settings.aggregate_sync_project.trim().is_empty() {
+            tracing::info!(
+                project = %settings.aggregate_sync_project.trim(),
+                interval_minutes = settings.aggregate_sync_interval_minutes,
+                "starting automated Domain+Wilson aggregate snapshot scheduler"
+            );
+            Some(spawn_scheduler(
+                state.aggregate_sync.clone(),
+                settings.aggregate_sync_project.trim().to_string(),
+                settings.aggregate_sync_interval_minutes,
+                shutdown_tx.subscribe(),
+            ))
+        } else {
+            None
+        };
+
+    let tx_on_signal = shutdown_tx.clone();
+    let graceful_signal = async move {
+        signal.await;
+        tracing::info!("shutdown signal received; cancelling active aggregate sync work");
+        let _ = tx_on_signal.send(true);
+    };
+
+    let serve_res = axum::serve(listener, router(state))
+        .with_graceful_shutdown(graceful_signal)
+        .await;
+
+    // Guarantee cooperative shutdown broadcast and scheduler join on every exit path (normal or error).
+    let _ = shutdown_tx.send(true);
+    if let Some(handle) = sync_handle {
+        let _ = handle.await;
+    }
+    serve_res?;
+    Ok(())
+}
+
 pub async fn run_server(settings: Settings) -> anyhow::Result<()> {
     if settings.is_production() && settings.service_api_key.is_empty() {
         anyhow::bail!(
@@ -292,11 +412,16 @@ pub async fn run_server(settings: Settings) -> anyhow::Result<()> {
     let stores = production_stores(&settings)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-    let state = AppState::new(stores, &settings);
-    tracing::info!("service keys: {}", state.keys.names().join(", "));
     let addr: SocketAddr = format!("{}:{}", settings.server_host, settings.server_port).parse()?;
-    tracing::info!("Reports engine listening on http://{addr} (OpenAPI at /openapi.json)");
+    // Bind the listening socket before starting the background scheduler so bind failure never leaves a scheduler task.
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, router(state)).await?;
-    Ok(())
+    tracing::info!("Reports engine listening on http://{addr} (OpenAPI at /openapi.json)");
+    let wilson: Arc<dyn WilsonSource> = Arc::new(
+        HttpWilson::new(
+            &settings.wilson_api_url,
+            std::time::Duration::from_millis(settings.aggregate_source_timeout_ms),
+        )
+        .map_err(|e| anyhow::anyhow!("{e}"))?,
+    );
+    serve_listener_until(stores, settings, wilson, listener, shutdown_signal()).await
 }

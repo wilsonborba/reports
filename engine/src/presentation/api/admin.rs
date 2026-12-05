@@ -1120,13 +1120,14 @@ pub struct OperationsView {
     /// Cache hits and misses and calculations since the engine started.
     pub cache: crate::domain::datasets::service::CacheCounters,
     pub running_calculations: usize,
+    pub aggregate_sync: crate::domain::aggregate_sync::AggregateSyncStatus,
 }
 
 #[utoipa::path(
     get,
     path = "/admin/operations",
     summary = "Data flow and resource use of this engine (super admin)",
-    description = "Read only. Loaded schema copies with their watermark, rows in memory, cache hits and misses, calculations and store health.",
+    description = "Read only. Loaded schema copies with their watermark, rows in memory, cache hits and misses, calculations, store health and aggregate sync freshness.",
     responses((status = 200, description = "Operations view", body = OperationsView), (status = 403, description = "Not a super admin")),
     tag = "Admin"
 )]
@@ -1149,6 +1150,45 @@ pub async fn operations(
         collections,
         cache: state.datasets.counters(),
         running_calculations: state.datasets.running_calculations(),
+        aggregate_sync: state.aggregate_sync.status(),
+    }))
+}
+
+#[derive(Debug, serde::Serialize, ToSchema)]
+pub struct AggregateSyncResponse {
+    #[serde(flatten)]
+    pub result: crate::domain::aggregate_sync::AggregateSyncResult,
+    pub status: crate::domain::aggregate_sync::AggregateSyncStatus,
+}
+
+#[utoipa::path(
+    post,
+    path = "/projects/{project}/admin/aggregates/sync",
+    summary = "Run one Domain+Wilson aggregate snapshot sync cycle",
+    description = "Reads Domain and Wilson APIs together, validates all eight dataset inputs, emits one coherent aggregate_snapshot v1 generation when inputs changed, and updates sync freshness status.",
+    params(("project" = String, Path)),
+    responses(
+        (status = 200, description = "Sync finished", body = AggregateSyncResponse),
+        (status = 403, description = "Not an admin of the project"),
+        (status = 404, description = "Project or aggregate_snapshot schema not found"),
+        (status = 503, description = "Upstream source or document store unavailable; previous snapshot preserved")
+    ),
+    tag = "Admin"
+)]
+pub async fn sync_project_aggregates(
+    State(state): State<Arc<AppState>>,
+    Caller(scope): Caller,
+    Path(project): Path<String>,
+) -> Result<Response, ReportError> {
+    require_admin(&scope, &project)?;
+    let mut shutdown = state.shutdown.clone();
+    let result = state
+        .aggregate_sync
+        .sync_project_until(&project, &mut shutdown)
+        .await?;
+    Ok(private(AggregateSyncResponse {
+        result,
+        status: state.aggregate_sync.status_for_project(&project),
     }))
 }
 

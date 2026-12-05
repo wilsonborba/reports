@@ -227,6 +227,8 @@ class FakeApi {
     int count, {
     int rowsPerDataset = 3,
     String prefix = 'd',
+    Map<String, dynamic>? visual,
+    List<Map<String, dynamic>> templates = const [],
   }) {
     final datasets = List.generate(
       count,
@@ -279,6 +281,7 @@ class FakeApi {
       ...head(q),
       'datasets': datasets,
     };
+    routes['/projects/$project/templates'] = (q) => {'templates': templates};
     routes['/projects/$project/showcase/$report'] = (q) => {
       ...head(q),
       'cards': [
@@ -290,6 +293,7 @@ class FakeApi {
             'data_tier': 'sample',
             'can_view': true,
             'descriptor': d,
+            if (visual != null) 'visual': visual,
           },
       ],
     };
@@ -313,6 +317,7 @@ class FakeApi {
           'limit': limit,
           'total_rows': all.length,
           'applied_filters': {},
+          if (visual != null) 'visual': visual,
         };
       }
 

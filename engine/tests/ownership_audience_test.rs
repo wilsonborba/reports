@@ -3,7 +3,8 @@ mod common;
 use axum::http::StatusCode;
 use common::*;
 use reports::dal::catalog::{self, DatasetRecord, ReportMetadata, ReportRecord};
-use reports::domain::auth::{ControlAuthority, Viewer, ViewerScope};
+use reports::dal::grants::Grant;
+use reports::domain::auth::{Audience, ControlAuthority, Viewer, ViewerScope, Visibility};
 use reports::domain::datasets::spec::{DataTier, I18nText};
 use reports::domain::reports::{dataset_access, report_access, Access};
 use serde_json::json;
@@ -279,4 +280,177 @@ async fn http_personal_cache_isolation_and_route_visibility_change_invalidation(
         )
         .await;
     assert_eq!(st_a_after, StatusCode::OK);
+}
+
+#[test]
+fn legacy_visibility_backfill_keeps_public_signed_in_and_granted_access() {
+    let public_audience = Audience::from_visibility(Visibility::Public);
+    let signed_in_audience = Audience::from_visibility(Visibility::SignedIn);
+    let restricted_audience = Audience::from_visibility(Visibility::Restricted);
+    assert_eq!(public_audience, Audience::Public);
+    assert_eq!(signed_in_audience, Audience::Asodya);
+    assert_eq!(restricted_audience, Audience::Personal);
+
+    let guest = ViewerScope::guest();
+    let viewer = ViewerScope {
+        viewer: Viewer::User {
+            uuid: USER_A.into(),
+            super_admin: false,
+        },
+        admin_projects: Vec::new(),
+        grants: Vec::new(),
+    };
+    let grantee = ViewerScope {
+        viewer: Viewer::User {
+            uuid: USER_A.into(),
+            super_admin: false,
+        },
+        admin_projects: Vec::new(),
+        grants: vec![Grant {
+            id: "legacy-report-grant".into(),
+            user_uuid: USER_A.into(),
+            resource_type: "report".into(),
+            project: "legacy".into(),
+            report: "restricted".into(),
+            card_id: None,
+            granted_by: None,
+            created_at: String::new(),
+        }],
+    };
+    let outsider = ViewerScope {
+        viewer: Viewer::User {
+            uuid: USER_B.into(),
+            super_admin: false,
+        },
+        admin_projects: Vec::new(),
+        grants: Vec::new(),
+    };
+
+    assert!(guest.can_read_owned(
+        "legacy",
+        "public",
+        None,
+        "",
+        Visibility::Public,
+        public_audience
+    ));
+    assert!(!guest.can_read_owned(
+        "legacy",
+        "signed",
+        None,
+        "",
+        Visibility::SignedIn,
+        signed_in_audience
+    ));
+    assert!(viewer.can_read_owned(
+        "legacy",
+        "signed",
+        None,
+        "",
+        Visibility::SignedIn,
+        signed_in_audience
+    ));
+    assert!(!guest.can_read_owned(
+        "legacy",
+        "restricted",
+        None,
+        "",
+        Visibility::Restricted,
+        restricted_audience
+    ));
+    assert!(grantee.can_read_owned(
+        "legacy",
+        "restricted",
+        None,
+        "",
+        Visibility::Restricted,
+        restricted_audience
+    ));
+    assert!(!outsider.can_read_owned(
+        "legacy",
+        "restricted",
+        None,
+        "",
+        Visibility::Restricted,
+        restricted_audience
+    ));
+
+    let report = ReportRecord {
+        project: "legacy".into(),
+        slug: "restricted".into(),
+        title: I18nText::default(),
+        description: I18nText::default(),
+        metadata: ReportMetadata::default(),
+        visibility: "restricted".into(),
+        discoverable: false,
+        updated_at: String::new(),
+        source_app: "legacy".into(),
+        owner_id: String::new(),
+        control_authority: "app_controlled".into(),
+        audience: restricted_audience.as_str().into(),
+    };
+    let card = |id: &str| DatasetRecord {
+        project: "legacy".into(),
+        report_slug: "restricted".into(),
+        dataset_id: id.into(),
+        data_tier: DataTier::Real,
+        calculation_id: "legacy-calculation".into(),
+        calculation_version: 1,
+        spec: Default::default(),
+        visibility: "restricted".into(),
+        discoverable: false,
+        source_app: "legacy".into(),
+        owner_id: String::new(),
+        control_authority: "app_controlled".into(),
+        audience: restricted_audience.as_str().into(),
+    };
+    let card_grantee = ViewerScope {
+        grants: vec![Grant {
+            id: "legacy-card-grant".into(),
+            user_uuid: USER_A.into(),
+            resource_type: "card".into(),
+            project: "legacy".into(),
+            report: "restricted".into(),
+            card_id: Some("d1".into()),
+            granted_by: None,
+            created_at: String::new(),
+        }],
+        ..grantee.clone()
+    };
+    let report_level = report_access(&card_grantee, &report);
+    assert_eq!(report_level, Access::Readable);
+    assert_eq!(
+        dataset_access(&card_grantee, &report, report_level, &card("d1")),
+        Access::Readable
+    );
+    assert_eq!(
+        dataset_access(&card_grantee, &report, report_level, &card("d2")),
+        Access::Hidden
+    );
+
+    let report_grantee = ViewerScope {
+        grants: vec![Grant {
+            id: "legacy-report-grant".into(),
+            user_uuid: USER_A.into(),
+            resource_type: "report".into(),
+            project: "legacy".into(),
+            report: "restricted".into(),
+            card_id: None,
+            granted_by: None,
+            created_at: String::new(),
+        }],
+        ..grantee
+    };
+    let report_level = report_access(&report_grantee, &report);
+    assert_eq!(report_level, Access::Readable);
+    assert_eq!(
+        dataset_access(&report_grantee, &report, report_level, &card("d2")),
+        Access::Readable
+    );
+    let outsider_level = report_access(&outsider, &report);
+    assert_eq!(outsider_level, Access::Hidden);
+    assert_eq!(
+        dataset_access(&outsider, &report, outsider_level, &card("d1")),
+        Access::Hidden
+    );
 }

@@ -2,7 +2,8 @@
 """Export normalized storage or restore it into an empty prior-release database.
 
 Stop writers before export. Set REPORTS_STORAGE_DATABASE_URL explicitly; this tool
-never loads .env. Restore into a separate empty database using the schema supplied
+never loads .env. Export refuses ownership or audience state that schema 006 cannot
+represent. Restore into a separate empty database using the schema supplied
 by the prior release, verify it, then switch the previous engine to that database.
 The original database remains available for retry. Keep the export private.
 The supported restoration target is the prior-release schema through migration006;
@@ -65,6 +66,27 @@ def export_sql():
         values.append(f"'{table}',COALESCE((SELECT jsonb_agg(row) FROM ({query}) exported),'[]'::jsonb)")
     return (
         "BEGIN ISOLATION LEVEL REPEATABLE READ;\n"
+        + """DO $$
+DECLARE unsupported boolean;
+BEGIN
+ IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name IN ('reports','datasets') AND column_name IN ('audience','owner_id')) THEN
+  EXECUTE $guard$
+   SELECT EXISTS (
+    SELECT 1 FROM reports
+    WHERE COALESCE(owner_id,'') <> '' OR COALESCE(audience,'') <> CASE visibility
+      WHEN 'public' THEN 'public' WHEN 'signed_in' THEN 'asodya' ELSE 'personal' END
+   ) OR EXISTS (
+    SELECT 1 FROM datasets
+    WHERE COALESCE(owner_id,'') <> '' OR COALESCE(audience,'') <> CASE visibility
+      WHEN 'public' THEN 'public' WHEN 'signed_in' THEN 'asodya' ELSE 'personal' END
+   )
+  $guard$ INTO unsupported;
+  IF unsupported THEN
+   RAISE EXCEPTION 'Current schema contains ownership or audience state the legacy format cannot represent';
+  END IF;
+ END IF;
+END $$;
+"""
         + (ROOT / "engine/storage/export_legacy.sql").read_text()
         + "\nSELECT jsonb_build_object('format',1,'tables',jsonb_build_object("
         + ",".join(values) + "));\nROLLBACK;\n"
