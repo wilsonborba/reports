@@ -6,7 +6,7 @@ use reports::dal::catalog::{self, DatasetRecord, ReportMetadata, ReportRecord};
 use reports::dal::grants::Grant;
 use reports::domain::auth::{Audience, ControlAuthority, Viewer, ViewerScope, Visibility};
 use reports::domain::datasets::spec::{DataTier, I18nText};
-use reports::domain::reports::{Access, dataset_access, report_access};
+use reports::domain::reports::{dataset_access, report_access, Access};
 use serde_json::json;
 
 const USER_A: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";

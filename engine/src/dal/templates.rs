@@ -789,7 +789,12 @@ pub async fn seed_comparison_templates(db: &Db) -> Result<(), ReportError> {
 pub async fn ensure_aggregate_visual_templates(db: &Db) -> Result<(), ReportError> {
     let mut canonical = comparison_catalog_templates()
         .into_iter()
-        .filter(|template| matches!(template.template_id.as_str(), "horizontal_bar" | "stacked_bar"))
+        .filter(|template| {
+            matches!(
+                template.template_id.as_str(),
+                "horizontal_bar" | "stacked_bar"
+            )
+        })
         .collect::<Vec<_>>();
     canonical.extend(
         part_whole_catalog_templates()
@@ -800,7 +805,9 @@ pub async fn ensure_aggregate_visual_templates(db: &Db) -> Result<(), ReportErro
     let mut missing = Vec::new();
     for expected in &canonical {
         match get_version(db, &expected.template_id, expected.version).await? {
-            Some(existing) if existing.status == "published" && same_template_contract(expected, &existing) => {}
+            Some(existing)
+                if existing.status == "published"
+                    && same_template_contract(expected, &existing) => {}
             Some(existing) => {
                 return Err(ReportError::Conflict(format!(
                     "{} v{} exists as {} or differs from the canonical aggregate template; resolve it manually",
@@ -823,13 +830,19 @@ pub async fn ensure_aggregate_visual_templates(db: &Db) -> Result<(), ReportErro
     Ok(())
 }
 
-fn same_template_contract(expected: &VisualTemplateVersion, actual: &VisualTemplateVersion) -> bool {
+fn same_template_contract(
+    expected: &VisualTemplateVersion,
+    actual: &VisualTemplateVersion,
+) -> bool {
     fn contract(template: &VisualTemplateVersion) -> Option<serde_json::Value> {
         let mut value = serde_json::to_value(template).ok()?;
         let object = value.as_object_mut()?;
         object.remove("status");
         object.remove("published_at");
-        if let Some(slots) = object.get_mut("slots").and_then(serde_json::Value::as_array_mut) {
+        if let Some(slots) = object
+            .get_mut("slots")
+            .and_then(serde_json::Value::as_array_mut)
+        {
             for slot in slots.iter_mut() {
                 if let Some(types) = slot
                     .get_mut("accepted_types")
@@ -845,7 +858,10 @@ fn same_template_contract(expected: &VisualTemplateVersion, actual: &VisualTempl
                     .to_owned()
             });
         }
-        if let Some(options) = object.get_mut("options").and_then(serde_json::Value::as_array_mut) {
+        if let Some(options) = object
+            .get_mut("options")
+            .and_then(serde_json::Value::as_array_mut)
+        {
             for option in options.iter_mut() {
                 if let Some(values) = option
                     .get_mut("allowed_values")

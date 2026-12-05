@@ -596,9 +596,11 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
     let (status, templates) = t.get(&format!("/projects/{PROJECT}/templates"), &[]).await;
     assert_eq!(status, StatusCode::OK, "{templates}");
     for id in ["horizontal_bar", "stacked_bar", "donut"] {
-        assert!(templates["templates"].as_array().unwrap().iter().any(|template| {
-            template["template_id"] == id && template["version"] == 1
-        }));
+        assert!(templates["templates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|template| { template["template_id"] == id && template["version"] == 1 }));
     }
 
     // Publish schema from bundle.
@@ -906,7 +908,9 @@ async fn causal_global_language_bytes_share_produces_exact_nine_and_ninety_one()
     let (status, body) = t
         .service(
             "PUT",
-            &format!("/projects/{PROJECT}/admin/reports/overview/datasets/language-bytes-share/meta"),
+            &format!(
+                "/projects/{PROJECT}/admin/reports/overview/datasets/language-bytes-share/meta"
+            ),
             lang_share_ds["meta"].clone(),
         )
         .await;
@@ -991,7 +995,8 @@ async fn operational_technical_aggregates_publish_real_data_tier_separately_from
         }],
         "fields": [f("key", "string"), f("count", "integer")]
     });
-    t.publish_calculation(PROJECT, "projects-by-status", def).await;
+    t.publish_calculation(PROJECT, "projects-by-status", def)
+        .await;
 
     // Default PUT (data_tier omitted): serde defaults to Sample
     let (status, body) = t
