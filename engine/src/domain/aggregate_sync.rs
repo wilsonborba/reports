@@ -491,7 +491,7 @@ fn find_latest_completed_digest(
         })
         .max()?;
 
-    let mut latest_rows: Vec<AggregateRow> = records
+    let latest_rows: Vec<AggregateRow> = records
         .iter()
         .filter(|doc| {
             doc.payload
@@ -513,7 +513,7 @@ fn find_latest_completed_digest(
             })
         })
         .collect();
-    let digest = snapshot_content_digest(&mut latest_rows);
+    let digest = snapshot_content_digest(&latest_rows);
     Some((order, snapshot_id, digest))
 }
 

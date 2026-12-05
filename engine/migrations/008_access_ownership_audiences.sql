@@ -2,12 +2,41 @@
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS source_app TEXT NOT NULL DEFAULT 'reports';
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS owner_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS control_authority TEXT NOT NULL DEFAULT 'user_owned';
-ALTER TABLE reports ADD COLUMN IF NOT EXISTS audience TEXT NOT NULL DEFAULT 'personal';
+-- Existing public and signed-in catalog rows keep their pre-migration access.
+-- The first-add guard makes the backfill one-time: rerunning this migration must not
+-- overwrite an audience explicitly chosen after migration 008 was first applied.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'reports' AND column_name = 'audience'
+    ) THEN
+        ALTER TABLE reports ADD COLUMN audience TEXT NOT NULL DEFAULT 'personal';
+        UPDATE reports SET audience = CASE visibility
+            WHEN 'public' THEN 'public'
+            WHEN 'signed_in' THEN 'asodya'
+            ELSE 'personal'
+        END;
+    END IF;
+END $$;
 
 ALTER TABLE datasets ADD COLUMN IF NOT EXISTS source_app TEXT NOT NULL DEFAULT 'reports';
 ALTER TABLE datasets ADD COLUMN IF NOT EXISTS owner_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE datasets ADD COLUMN IF NOT EXISTS control_authority TEXT NOT NULL DEFAULT 'user_owned';
-ALTER TABLE datasets ADD COLUMN IF NOT EXISTS audience TEXT NOT NULL DEFAULT 'personal';
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'datasets' AND column_name = 'audience'
+    ) THEN
+        ALTER TABLE datasets ADD COLUMN audience TEXT NOT NULL DEFAULT 'personal';
+        UPDATE datasets SET audience = CASE visibility
+            WHEN 'public' THEN 'public'
+            WHEN 'signed_in' THEN 'asodya'
+            ELSE 'personal'
+        END;
+    END IF;
+END $$;
 
 DO $$
 BEGIN
