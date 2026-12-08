@@ -2,6 +2,15 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.2.1] - 2026-12-08
+
+### 🐛 Bug Fixes
+
+- *(api)* Exclude inaccessible (`!can_view`) and empty reports from `GET /me/projects/{project}/reports`
+- *(routing)* Emit canonical `/v1/menu/{project}/{report}` links in `open_in_reports_url` and add `/v1/projects/:project/reports/:report` GoRouter redirects
+- *(snapshots)* Persist and return `visual` binding in card snapshots
+- *(ui)* Update `reports_view` to v0.3.2 (`menu` route link builder) and streamline dashboard header navigation
+
 ## [3.2.0] - 2026-12-05
 
 ### Features

@@ -261,7 +261,7 @@ pub async fn report_summaries(
         }
         let count = |v: Visibility| datasets.iter().filter(|d| effective(&r, d) == v).count();
         let open_in_reports_url = format!(
-            "https://reports.asodya.com/v1/projects/{}/reports/{}",
+            "https://reports.asodya.com/v1/menu/{}/{}",
             r.project, r.slug
         );
         out.push(ReportSummary {
