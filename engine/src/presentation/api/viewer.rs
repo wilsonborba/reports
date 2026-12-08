@@ -79,7 +79,7 @@ pub async fn my_reports(
 ) -> Result<Response, ReportError> {
     require_session(&scope)?;
     let lang = resolve_lang(q.lang.as_deref(), &headers);
-    let items = reports::report_summaries(
+    let mut items = reports::report_summaries(
         &state.datasets,
         &project,
         &lang,
@@ -88,6 +88,7 @@ pub async fn my_reports(
         &scope,
     )
     .await?;
+    items.retain(|r| r.can_view && r.dataset_count > 0);
     Ok(private(paginate(items, q.page, q.page_size, &lang)))
 }
 
