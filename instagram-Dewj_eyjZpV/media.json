@@ -1,0 +1,186 @@
+{
+  "pk": 4012865562002430549,
+  "id": "4012865562002430549_56308220613",
+  "code": "Dewj_eyjZpV",
+  "taken_at": "2026-10-21T13:54:34Z",
+  "media_type": 8,
+  "image_versions2": {
+    "additional_candidates": null,
+    "candidates": [
+      {
+        "estimated_scans_sizes": [
+          17326,
+          34652,
+          51978,
+          69304,
+          86630,
+          96939,
+          123359,
+          140203,
+          155935
+        ],
+        "height": 1350,
+        "scans_profile": "e35",
+        "url": "https://instagram.fbkk12-4.fna.fbcdn.net/v/t51.82787-15/860145889_18025875416876614_2433484254871663999_n.jpg?stp=dst-jpg_e35_tt6&_nc_cat=110&_nc_map=urlgen_bucketless&ig_cache_key=NDAxMjg2NTUxNTg3NjA0NTQ5Mg%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNBUk9VU0VMX0lURU0ueHBpZHMuMTA3OC5zZHIucmVndWxhcl9waG90by5DMyJ9&_nc_ohc=3ylDD2s2BOEQ7kNvwEZVBs7&_nc_oc=Adp1fBQrhJiKjg_IC1Z-WtxuOkV51hbl34ulNl4f4EzImQGMPvZsm7ZKja02mPhJAEtHgFZo8jM2FpO1KVFEZp1G&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&se=8&_nc_ht=instagram.fbkk12-4.fna&_nc_gid=zoZo--QbYV9eRhOJpP5oRg&_nc_ss=7a3ba&oh=00_AQReXb6XgBn_bwdQp5NLHyKfKxbQecDTXhW4hKGUiomL1A&oe=6AE7311B",
+        "width": 1078,
+        "is_spatial_image": false
+      },
+      {
+        "estimated_scans_sizes": [
+          5078,
+          10156,
+          15234,
+          20312,
+          25390,
+          30568,
+          882155,
+          45703,
+          45703
+        ],
+        "height": 601,
+        "scans_profile": "e35",
+        "url": "https://instagram.fbkk12-4.fna.fbcdn.net/v/t51.82787-15/860145889_18025875416876614_2433484254871663999_n.jpg?stp=dst-jpg_e35_p480x480_sh2.08_tt6&_nc_cat=110&_nc_map=urlgen_bucketless&ig_cache_key=NDAxMjg2NTUxNTg3NjA0NTQ5Mg%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNBUk9VU0VMX0lURU0ueHBpZHMuMTA3OC5zZHIucmVndWxhcl9waG90by5DMyJ9&_nc_ohc=3ylDD2s2BOEQ7kNvwEZVBs7&_nc_oc=Adp1fBQrhJiKjg_IC1Z-WtxuOkV51hbl34ulNl4f4EzImQGMPvZsm7ZKja02mPhJAEtHgFZo8jM2FpO1KVFEZp1G&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=instagram.fbkk12-4.fna&_nc_gid=zoZo--QbYV9eRhOJpP5oRg&_nc_ss=7a3ba&oh=00_AQQBHYqD0ddZJU976KFNU-NeRvXwkNuZ6UIiywB6ZfuybA&oe=6AE7311B",
+        "width": 480,
+        "is_spatial_image": false
+      }
+    ],
+    "scrubber_spritesheet_info_candidates": null
+  },
+  "product_type": "carousel_container",
+  "thumbnail_url": null,
+  "location": null,
+  "user": {
+    "pk": "56308220613",
+    "username": "stylistelixir",
+    "full_name": "Stylist Elixir",
+    "profile_pic_url": "https://instagram.fbkk8-2.fna.fbcdn.net/v/t51.82787-19/587758352_17986047458876614_5777616446248884604_n.jpg?stp=dst-jpg_e0_s150x150_tt6&efg=eyJ2ZW5jb2RlX3RhZyI6InByb2ZpbGVfcGljLmRqYW5nby4xMDgwLmMyIn0&_nc_ht=instagram.fbkk8-2.fna.fbcdn.net&_nc_cat=110&_nc_oc=Q6cZ2gFrvtjNnYsVjquors-PjoW_UhcIqzNsm_-2-ZssLSzqYKxh2opt52k80udkGuogwaAn4w3o7a6uAzz1soKeuxYf&_nc_ohc=wXcbf8-dpocQ7kNvwFNkxEn&_nc_gid=zoZo--QbYV9eRhOJpP5oRg&edm=ALQROFkBAAAA&ccb=7-5&ig_cache_key=GBB7CCPGHLMBN_Y-AHyZHveLNy5QbmNDAQAB1501500j-ccb7-5&oh=00_AQRagNk3iAcY6h8fMcPlp5-QRbecC9FhzlG2kU4bX6sBLw&oe=6AE745FD&_nc_sid=fc8dfb",
+    "profile_pic_url_hd": null,
+    "is_private": false,
+    "stories": [],
+    "is_verified": true,
+    "latest_reel_media": 1793114897,
+    "has_anonymous_profile_picture": false,
+    "profile_pic_id": "3774317777159844014_56308220613",
+    "fbid_v2": "17841456298408527",
+    "interop_messaging_user_fbid": null,
+    "strong_id__": "56308220613",
+    "account_badges": [],
+    "friendship_status": {
+      "user_id": "56308220613",
+      "following": false,
+      "incoming_request": false,
+      "is_bestie": false,
+      "is_feed_favorite": false,
+      "is_private": false,
+      "is_restricted": false,
+      "outgoing_request": false
+    }
+  },
+  "comment_count": 32,
+  "comments_disabled": false,
+  "commenting_disabled_for_viewer": false,
+  "like_count": 3,
+  "play_count": 0,
+  "has_liked": false,
+  "caption_is_edited": false,
+  "dimensions": null,
+  "has_audio": false,
+  "like_and_view_counts_disabled": true,
+  "viewer_can_reshare": false,
+  "viewer_has_saved": false,
+  "is_paid_partnership": false,
+  "is_affiliate": false,
+  "dash_info": null,
+  "clips_music_attribution_info": null,
+  "comments_preview": null,
+  "hoisted_comments": [],
+  "caption_text": "Some of the most expensive lessons in fashion styling start with a client you knew you should have questioned.\n\nThe vague brief. The promise of exposure. The fee that somehow doesn\u2019t cover half the work. The contract that\u2019s apparently coming later.\n\nAnd when you\u2019re trying to build your career, it\u2019s not always easy to push back, especially when you don\u2019t know when the next booking is coming.\n\nBut being a good stylist isn\u2019t just about what happens on set. It\u2019s knowing how to protect your time, your work and your business.\n\nWhich client red flag have you experienced? Tell me the one I missed. Save this for your next client enquiry, and send it to a stylist who needs to see it. \ud83d\udc9a",
+  "accessibility_caption": null,
+  "usertags": [],
+  "coauthor_producers": [],
+  "sponsor_tags": [],
+  "video_url": null,
+  "view_count": 0,
+  "video_duration": 0.0,
+  "title": "",
+  "resources": [
+    {
+      "pk": "4012865515876045492",
+      "video_url": null,
+      "thumbnail_url": "https://instagram.fbkk12-4.fna.fbcdn.net/v/t51.82787-15/860145889_18025875416876614_2433484254871663999_n.jpg?stp=dst-jpg_e35_tt6&_nc_cat=110&_nc_map=urlgen_bucketless&ig_cache_key=NDAxMjg2NTUxNTg3NjA0NTQ5Mg%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNBUk9VU0VMX0lURU0ueHBpZHMuMTA3OC5zZHIucmVndWxhcl9waG90by5DMyJ9&_nc_ohc=3ylDD2s2BOEQ7kNvwEZVBs7&_nc_oc=Adp1fBQrhJiKjg_IC1Z-WtxuOkV51hbl34ulNl4f4EzImQGMPvZsm7ZKja02mPhJAEtHgFZo8jM2FpO1KVFEZp1G&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&se=8&_nc_ht=instagram.fbkk12-4.fna&_nc_gid=zoZo--QbYV9eRhOJpP5oRg&_nc_ss=7a3ba&oh=00_AQReXb6XgBn_bwdQp5NLHyKfKxbQecDTXhW4hKGUiomL1A&oe=6AE7311B",
+      "media_type": 1,
+      "usertags": []
+    },
+    {
+      "pk": "4012865517251896558",
+      "video_url": null,
+      "thumbnail_url": "https://instagram.fbkk12-6.fna.fbcdn.net/v/t51.82787-15/862314478_18025875446876614_4567375871311266167_n.jpg?stp=dst-jpg_e35_p1080x1080_sh2.08_tt6&_nc_cat=100&_nc_map=urlgen_bucketless&ig_cache_key=NDAxMjg2NTUxNzI1MTg5NjU1OA%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNBUk9VU0VMX0lURU0ueHBpZHMuMzIzNi5zZHIucmVndWxhcl9waG90by5DMyJ9&_nc_ohc=RwQrvJ7PwugQ7kNvwHZX_eb&_nc_oc=AdpVra7-S4rG6Wf_aGuvm0or4CJR8GnhqW7VHagy42FkOxzQLCzZlQDUdaQe_Iu43KfyUC0o9RP-rVQjbrOaEj9t&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=instagram.fbkk12-6.fna&_nc_gid=zoZo--QbYV9eRhOJpP5oRg&_nc_ss=7a3ba&oh=00_AQSLiw8QZSC6fjoToN4HtN5slnVBBYNeUgfGG7gW4K2lDg&oe=6AE73A03",
+      "media_type": 1,
+      "usertags": []
+    },
+    {
+      "pk": "4012865521362304710",
+      "video_url": null,
+      "thumbnail_url": "https://instagram.fbkk8-4.fna.fbcdn.net/v/t51.82787-15/859780086_18025875488876614_4342111460797387999_n.jpg?stp=dst-jpg_e35_p1080x1080_sh2.08_tt6&_nc_cat=104&_nc_map=urlgen_bucketless&ig_cache_key=NDAxMjg2NTUyMTM2MjMwNDcxMA%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNBUk9VU0VMX0lURU0ueHBpZHMuMzIzNi5zZHIucmVndWxhcl9waG90by5DMyJ9&_nc_ohc=4ZBK8j6vrKMQ7kNvwEbyQYN&_nc_oc=Ado0W0CSvE967m3qEmLANAUyMzF6DQqcvJBtWRwX7_2jUbuZt0vN-d-xDK5sj3vTwv9Yi_hzAR3QWZfPRe_rwy9d&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=instagram.fbkk8-4.fna&_nc_gid=zoZo--QbYV9eRhOJpP5oRg&_nc_ss=7a3ba&oh=00_AQRhzigEUbnhHFY4TrYsCSjjQTIHyMko8xGh7HbnULWnQg&oe=6AE7383C",
+      "media_type": 1,
+      "usertags": []
+    },
+    {
+      "pk": "4012865523409155543",
+      "video_url": null,
+      "thumbnail_url": "https://instagram.fbkk13-2.fna.fbcdn.net/v/t51.82787-15/859975174_18025875479876614_4721263629810990788_n.jpg?stp=dst-jpg_e35_p1080x1080_sh2.08_tt6&_nc_cat=108&_nc_map=urlgen_bucketless&ig_cache_key=NDAxMjg2NTUyMzQwOTE1NTU0Mw%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNBUk9VU0VMX0lURU0ueHBpZHMuMzIzNi5zZHIucmVndWxhcl9waG90by5DMyJ9&_nc_ohc=MHtqVAssMQYQ7kNvwEaQY3X&_nc_oc=AdoDIyKQjt0m67eN2ywl3OMczihH3FlMXnrDyuU3Q7xyG7Z3uB0XHPEdIPEJYZc9klbHER_z8eaBizjr_rMRh_Bp&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=instagram.fbkk13-2.fna&_nc_gid=zoZo--QbYV9eRhOJpP5oRg&_nc_ss=7a3ba&oh=00_AQQRFouX0MQaqun9Mh5eBPwdEO_vyArb-e3QAss-uqaRVA&oe=6AE73164",
+      "media_type": 1,
+      "usertags": []
+    },
+    {
+      "pk": "4012865523727834650",
+      "video_url": null,
+      "thumbnail_url": "https://instagram.fbkk12-1.fna.fbcdn.net/v/t51.82787-15/859499685_18025875458876614_2359206326492056665_n.jpg?stp=dst-jpg_e35_p1080x1080_sh2.08_tt6&_nc_cat=101&_nc_map=urlgen_bucketless&ig_cache_key=NDAxMjg2NTUyMzcyNzgzNDY1MA%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNBUk9VU0VMX0lURU0ueHBpZHMuMzIzNi5zZHIucmVndWxhcl9waG90by5DMyJ9&_nc_ohc=Fu485DKjKD4Q7kNvwGGC_b1&_nc_oc=AdrH1_9TPvjq0Gjd7xgKTngNdJIH53per7D46tq6fiI-CQCobDH945ezW0BT9lmrTzIvdAG2PLM7w72oIYyX5Df-&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=instagram.fbkk12-1.fna&_nc_gid=zoZo--QbYV9eRhOJpP5oRg&_nc_ss=7a3ba&oh=00_AQRT3C7lzQJM48OCL57piFKFoH7BdlwctC_ePeiNW9EeWw&oe=6AE74CAC",
+      "media_type": 1,
+      "usertags": []
+    },
+    {
+      "pk": "4012865525212527594",
+      "video_url": null,
+      "thumbnail_url": "https://instagram.fbkk8-2.fna.fbcdn.net/v/t51.82787-15/859100992_18025875575876614_6818466785089076930_n.jpg?stp=dst-jpg_e35_p1080x1080_sh2.08_tt6&_nc_cat=108&_nc_map=urlgen_bucketless&ig_cache_key=NDAxMjg2NTUyNTIxMjUyNzU5NA%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNBUk9VU0VMX0lURU0ueHBpZHMuMzIzNi5zZHIucmVndWxhcl9waG90by5DMyJ9&_nc_ohc=dbPleDrk5AEQ7kNvwH6w1TR&_nc_oc=AdqoblejINpQ-B9LkkrwDjXETt1Ax0OT8K_eC92IJHKPkk8S6lIEW8gjHJkFqauZ_2rqqfV0zKJQsQ3Lry4UVj27&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=instagram.fbkk8-2.fna&_nc_gid=zoZo--QbYV9eRhOJpP5oRg&_nc_ss=7a3ba&oh=00_AQRpesFUnvyzjtKfIkByvKBfHTvifE64Qhi-JvTDrHNhYA&oe=6AE73E70",
+      "media_type": 1,
+      "usertags": []
+    },
+    {
+      "pk": "4012865527846786871",
+      "video_url": null,
+      "thumbnail_url": "https://instagram.fbkk8-3.fna.fbcdn.net/v/t51.82787-15/859359394_18025875533876614_6874796385389179480_n.jpg?stp=dst-jpg_e35_p1080x1080_sh2.08_tt6&_nc_cat=101&_nc_map=urlgen_bucketless&ig_cache_key=NDAxMjg2NTUyNzg0Njc4Njg3MQ%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNBUk9VU0VMX0lURU0ueHBpZHMuMzIzNi5zZHIucmVndWxhcl9waG90by5DMyJ9&_nc_ohc=gPDLfcqoEXQQ7kNvwE7jUQV&_nc_oc=Adrq2YUv0ytVDGgIGNka65-La_cJJH86uh36I7vkkvkBko9DyGGbbXPWbbSb7FMVtu96CNa4aFxbyGNHBy68LMcd&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=instagram.fbkk8-3.fna&_nc_gid=zoZo--QbYV9eRhOJpP5oRg&_nc_ss=7a3ba&oh=00_AQSm2msb_ydBPfaNpnN18TL8xr38mIOddNnlcpWsS-J2Pg&oe=6AE753B2",
+      "media_type": 1,
+      "usertags": []
+    },
+    {
+      "pk": "4012865528844791774",
+      "video_url": null,
+      "thumbnail_url": "https://instagram.fbkk12-1.fna.fbcdn.net/v/t51.82787-15/859770144_18025875557876614_1284118408039103239_n.jpg?stp=dst-jpg_e35_p1080x1080_sh2.08_tt6&_nc_cat=109&_nc_map=urlgen_bucketless&ig_cache_key=NDAxMjg2NTUyODg0NDc5MTc3NA%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNBUk9VU0VMX0lURU0ueHBpZHMuMzIzNi5zZHIucmVndWxhcl9waG90by5DMyJ9&_nc_ohc=2nThpBSznsgQ7kNvwHTJ_HX&_nc_oc=AdpKNxdcQziqwIv3Q8OYZzjUSfnciKSVdOz1rv6ApUjRTnkT7awxkmxEURNJu3HKHUu9kgcwErtT17qvIiKM97n0&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=instagram.fbkk12-1.fna&_nc_gid=zoZo--QbYV9eRhOJpP5oRg&_nc_ss=7a3ba&oh=00_AQSazASDs6Ni1OYTItXUmqLfS3s4sAEc2A3_8xMzmtK59Q&oe=6AE740DC",
+      "media_type": 1,
+      "usertags": []
+    },
+    {
+      "pk": "4012865532326313442",
+      "video_url": null,
+      "thumbnail_url": "https://instagram.fbkk12-4.fna.fbcdn.net/v/t51.82787-15/860145893_18025875581876614_8721555799044046494_n.jpg?stp=dst-jpg_e35_p1080x1080_sh2.08_tt6&_nc_cat=111&_nc_map=urlgen_bucketless&ig_cache_key=NDAxMjg2NTUzMjMyNjMxMzQ0Mg%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNBUk9VU0VMX0lURU0ueHBpZHMuMzIzNi5zZHIucmVndWxhcl9waG90by5DMyJ9&_nc_ohc=4psH3Xv3-MMQ7kNvwF4JUwB&_nc_oc=AdoxuNaSwfsk3ZaHeyAdH-w-2aMI0Wa3wUPrIazew_ezvPAlaQiVpki2vkOCBXi3dfMrhkPZY7jibf2OFFq4KNht&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=instagram.fbkk12-4.fna&_nc_gid=zoZo--QbYV9eRhOJpP5oRg&_nc_ss=7a3ba&oh=00_AQQpYmWzXFNgur1akUmpR4aCkHVZVqZDdihKQpPiPfpETQ&oe=6AE758CF",
+      "media_type": 1,
+      "usertags": []
+    },
+    {
+      "pk": "4012865533173352422",
+      "video_url": null,
+      "thumbnail_url": "https://instagram.fbkk8-1.fna.fbcdn.net/v/t51.82787-15/859359391_18025875593876614_2218931509977894318_n.jpg?stp=dst-jpg_e35_p1080x1080_sh2.08_tt6&_nc_cat=108&_nc_map=urlgen_bucketless&ig_cache_key=NDAxMjg2NTUzMzE3MzM1MjQyMg%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNBUk9VU0VMX0lURU0ueHBpZHMuMzIzNi5zZHIucmVndWxhcl9waG90by5DMyJ9&_nc_ohc=vn4LzK2W1LoQ7kNvwFiTIVj&_nc_oc=Adrl14nSrqU9SbRnYNjrSXW4DncTU4hy2JTbg-bqvCzPZ33MHVGXxjHhiaYhbjthf74MOvX-zsfGKsjygLxH4Dd6&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=instagram.fbkk8-1.fna&_nc_gid=zoZo--QbYV9eRhOJpP5oRg&_nc_ss=7a3ba&oh=00_AQRKJsVJjZeglvWeyhsNjUfWNoLrPGZTnFd3Asbr8f0KDA&oe=6AE73988",
+      "media_type": 1,
+      "usertags": []
+    }
+  ],
+  "clips_metadata": null,
+  "crosspost": [],
+  "crosspost_metadata": {
+    "fb_downstream_use_xpost_metadata": {
+      "downstream_use_xpost_deny_reason": "NONE"
+    }
+  },
+  "has_shared_to_fb": 0
+}
