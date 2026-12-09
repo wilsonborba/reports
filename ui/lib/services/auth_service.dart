@@ -102,7 +102,7 @@ class AuthService {
       final res = await _client
           .post(Uri.parse('${ReportsConfig.gatewayBaseUrl}$path'),
               headers: const {'Content-Type': 'application/json'},
-              body: jsonEncode({ReportsConfig.exchangeTokenParam: token, 'app': ReportsConfig.appIdentifier}))
+              body: jsonEncode({ReportsConfig.exchangeTokenParam: token, 'app_id': ReportsConfig.appIdentifier}))
           .timeout(const Duration(seconds: 20));
       if (res.statusCode == 200) return true;
       ClientTelemetryService.instance.reportServiceFailure(
