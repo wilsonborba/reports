@@ -433,11 +433,11 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: b8bc4e858e2fb0b024ca99c620bc3bf8165bc53e
-      resolved-ref: b8bc4e858e2fb0b024ca99c620bc3bf8165bc53e
+      ref: "92933213e92ace7334d1d3fd63e5f4ee285b8511"
+      resolved-ref: "92933213e92ace7334d1d3fd63e5f4ee285b8511"
       url: "https://github.com/wilsonborba/reports_view.git"
     source: git
-    version: "0.2.0"
+    version: "0.3.0"
   screen_trail:
     dependency: "direct main"
     description:

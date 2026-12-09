@@ -90,8 +90,8 @@ cargo test --manifest-path engine/Cargo.toml --test normalized_storage_test
 ```bash
 cp .env.example .env            # fill in the credentials (mode 0600)
 scripts/migrate.sh --yes        # first time and after every new migration
-scripts/install.sh              # builds the engine and (re)starts the user service
-journalctl --user -u reports-engine.service -f
+sudo scripts/install.sh         # builds the engine and (re)starts the system service
+journalctl -u reports-engine.service -f
 ```
 
 `scripts/install.sh` installs the service only. It never migrates.

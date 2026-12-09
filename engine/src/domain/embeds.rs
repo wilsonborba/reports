@@ -148,6 +148,8 @@ pub struct CardSnapshotContent {
     pub captured_by: String,
     pub total_rows: i64,
     pub descriptor: DatasetDescriptor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual: Option<crate::dal::CardVisualBinding>,
     #[schema(value_type = Vec<Object>)]
     pub rows: Vec<Value>,
     pub open_in_reports_url: String,
@@ -311,6 +313,7 @@ pub async fn capture_snapshot(
         "created_at": captured_at,
         "total_rows": total_rows,
         "descriptor": page.descriptor,
+        "visual": page.visual,
         "rows": page.rows,
     });
     svc.stores().docs.put_snapshot(&doc).await?;
@@ -392,6 +395,12 @@ pub async fn get_snapshot_content(
         .ok_or_else(|| ReportError::not_found(format!("snapshot payload '{snapshot_id}'")))?;
     let descriptor: DatasetDescriptor = serde_json::from_value(doc["descriptor"].clone())
         .map_err(|e| ReportError::Internal(format!("snapshot descriptor: {e}")))?;
+    let visual: Option<crate::dal::CardVisualBinding> = doc
+        .get("visual")
+        .filter(|v| !v.is_null())
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()
+        .map_err(|e| ReportError::Internal(format!("snapshot visual: {e}")))?;
     let rows: Vec<Value> = doc["rows"].as_array().cloned().unwrap_or_default();
     let (open_in_reports_url, _, _) = item_urls(project, report, dataset, &HashMap::new());
     Ok(CardSnapshotContent {
@@ -404,6 +413,7 @@ pub async fn get_snapshot_content(
         captured_by: row.captured_by,
         total_rows: row.total_rows,
         descriptor,
+        visual,
         rows,
         open_in_reports_url,
     })
