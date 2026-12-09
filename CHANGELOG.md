@@ -2,6 +2,12 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.3.1] - 2026-12-09
+
+### 🐛 Bug Fixes
+
+- *(ui)* Send the application as `app_id` in the session exchange, the gateway field name (#72)
+
 ## [3.3.0] - 2026-12-09
 
 ### 🐛 Bug Fixes
