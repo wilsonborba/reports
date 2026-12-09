@@ -91,7 +91,7 @@ class FakeApi {
 
   /// The signed-in test user (engine `GET /me`). Tests change it before install().
   Map<String, dynamic> me = {
-    'user_id': 'u-test',
+    'user_uuid_id': 'u-test',
     'role': 'viewer',
     'is_super_admin': false,
     'admin_projects': <String>[],

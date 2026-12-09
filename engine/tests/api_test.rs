@@ -485,6 +485,9 @@ async fn session_responses_are_private_and_old_routes_are_gone() {
     let (s, v) = t.get("/me", &[("x-uuid", ALICE)]).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["role"], "viewer");
+    // The user UUID has one name in every Asodya app: `user_uuid_id`.
+    assert_eq!(v["user_uuid_id"], ALICE);
+    assert!(v.get("user_id").is_none());
     assert_eq!(t.get("/me", &[]).await.0, StatusCode::UNAUTHORIZED);
     for old in [
         "/api/v1/projects",
