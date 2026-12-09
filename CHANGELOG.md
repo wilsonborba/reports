@@ -2,6 +2,13 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.3.0] - 2026-12-09
+
+### 🐛 Bug Fixes
+
+- *(api)* `GET /me` returns the user UUID as `user_uuid_id`, the name of the gateway `x-uuid` value in every Asodya app. The `user_id` field is removed (#71)
+- *(ui)* Read `user_uuid_id` from `GET /me` (#71)
+
 ## [3.2.1] - 2026-12-08
 
 ### 🐛 Bug Fixes
