@@ -27,7 +27,7 @@ class SessionUser {
   String get provider => 'Asodya';
 
   factory SessionUser.fromMe(Map<String, dynamic> j) => SessionUser(
-        userId: '${j['user_id'] ?? ''}',
+        userId: '${j['user_uuid_id'] ?? ''}',
         role: '${j['role'] ?? 'viewer'}',
         isSuperAdmin: j['is_super_admin'] == true,
         adminProjects: [for (final p in (j['admin_projects'] as List? ?? const [])) '$p'],
