@@ -35,8 +35,8 @@ pub fn private<T: Serialize>(body: T) -> Response {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MeResponse {
-    /// Asodya user UUID from the gateway session; null for a service key.
-    pub user_id: Option<String>,
+    /// Asodya user UUID (the gateway `x-uuid`); null for a service key.
+    pub user_uuid_id: Option<String>,
     /// guest, viewer, project_admin, super_admin or service
     pub role: String,
     pub is_super_admin: bool,
@@ -55,7 +55,7 @@ pub struct MeResponse {
 pub async fn me(Caller(scope): Caller) -> Result<Response, ReportError> {
     require_session(&scope)?;
     Ok(private(MeResponse {
-        user_id: scope.user_uuid().map(str::to_string),
+        user_uuid_id: scope.user_uuid().map(str::to_string),
         role: scope.role().to_string(),
         is_super_admin: scope.is_super_admin(),
         admin_projects: scope.admin_projects.clone(),
