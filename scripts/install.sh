@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and (re)start the Reports engine as a systemd user service.
+# Build and (re)start the Reports engine as a system systemd service.
 #
 # It installs the service only. It never creates databases and never runs
 # migrations: run scripts/migrate.sh --yes before the first start and after
@@ -7,11 +7,13 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+SERVICE_USER="${REPORTS_SERVICE_USER:-${SUDO_USER:-$(stat -c '%U' "$ROOT_DIR")}}"
+SERVICE_GROUP="$(id -gn "$SERVICE_USER")"
 UNIT_NAME="reports-engine.service"
+UNIT_PATH="/etc/systemd/system/$UNIT_NAME"
 
-if [[ "$(id -u)" -eq 0 ]]; then
-  echo "Run this installer as the service user, not as root (it installs a user unit)." >&2
+if [[ "$(id -u)" -ne 0 ]]; then
+  echo "Run this installer with sudo (it installs $UNIT_PATH)." >&2
   exit 1
 fi
 if [[ ! -f "$ROOT_DIR/.env" ]]; then
@@ -22,16 +24,20 @@ command -v cargo >/dev/null || { echo "cargo is required." >&2; exit 1; }
 command -v systemctl >/dev/null || { echo "systemctl is required." >&2; exit 1; }
 
 echo "Building the Reports engine..."
-cargo build --manifest-path "$ROOT_DIR/engine/Cargo.toml" --release
+sudo -u "$SERVICE_USER" cargo build --manifest-path "$ROOT_DIR/engine/Cargo.toml" --release
 
-mkdir -p "$UNIT_DIR"
-sed "s#@ROOT_DIR@#$ROOT_DIR#g" "$ROOT_DIR/scripts/reports-engine.user.service" > "$UNIT_DIR/$UNIT_NAME"
-systemctl --user daemon-reload
-systemctl --user enable "$UNIT_NAME"
-systemctl --user restart "$UNIT_NAME"
+sed \
+  -e "s#@ROOT_DIR@#$ROOT_DIR#g" \
+  -e "s#@SERVICE_USER@#$SERVICE_USER#g" \
+  -e "s#@SERVICE_GROUP@#$SERVICE_GROUP#g" \
+  "$ROOT_DIR/scripts/reports-engine.service" > "$UNIT_PATH"
+chmod 0644 "$UNIT_PATH"
+systemctl daemon-reload
+systemctl enable "$UNIT_NAME"
+systemctl restart "$UNIT_NAME"
 sleep 2
-systemctl --user --no-pager --full status "$UNIT_NAME" || {
-  echo "The engine did not start. Check: journalctl --user -u $UNIT_NAME -n 50" >&2
+systemctl --no-pager --full status "$UNIT_NAME" || {
+  echo "The engine did not start. Check: journalctl -u $UNIT_NAME -n 50" >&2
   echo "An outdated schema needs: scripts/migrate.sh --yes" >&2
   exit 1
 }
