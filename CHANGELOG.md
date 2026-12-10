@@ -1,3 +1,8 @@
+## 3.3.8 — 2026-12-10
+
+- Require ordinary personal owner-API creates and updates to use the dedicated destination regardless of caller-supplied source_app metadata. Verified administrators retain custom destination edits.
+- Preserve reads of legacy owner items, public browsing, immutable snapshots, ownership isolation and the separate service/admin ingestion paths. Existing items are not moved or rewritten.
+
 ## 3.3.7 — 2026-12-10
 
 - Include authoritative owner identity in the private owner-item summary so Notes can verify and recover a recorded chart save. Preserve public dataset responses and strict cross-owner access checks.
