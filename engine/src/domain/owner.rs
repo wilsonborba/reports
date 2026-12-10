@@ -1,14 +1,14 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::Row;
 
 use crate::core::error::ReportError;
+use crate::dal::Stores;
 use crate::dal::calculations::{self, CalculationVersion, InputRef};
 use crate::dal::catalog::{self, DatasetRecord, ReportMetadata, ReportRecord};
 use crate::dal::documents::RecordDoc;
 use crate::dal::templates::{self, CardVisualBinding};
-use crate::dal::Stores;
 use crate::domain::auth::{Audience, ControlAuthority, ViewerScope};
 use crate::domain::datasets::service::DatasetService;
 use crate::domain::datasets::spec::{DataTier, DatasetSpec, FieldSpec, I18nText};
@@ -552,6 +552,19 @@ async fn repair_item_projection(
     Ok(())
 }
 
+fn require_annotation_destination(
+    scope: &ViewerScope,
+    project: &str,
+    source_app: &str,
+) -> Result<(), ReportError> {
+    if source_app == "annotations" && project != "annotations" && !scope.is_super_admin() {
+        return Err(ReportError::Forbidden(
+            "Annotations resources use the dedicated Annotations destination".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn create_item(
     stores: &Stores,
     datasets: &DatasetService,
@@ -561,6 +574,13 @@ pub async fn create_item(
     header_idemp: Option<&str>,
 ) -> Result<(OwnerItemDetail, bool), ReportError> {
     let owner_id = require_owner_user(scope)?;
+    let source_app = input
+        .source_app
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("annotations");
+    require_annotation_destination(scope, project, source_app)?;
     catalog::active_project(&stores.db, project).await?;
 
     if input.template_id.trim().is_empty() || input.template_version < 1 {
@@ -590,6 +610,7 @@ pub async fn create_item(
         {
             let id: String = existing.try_get("id")?;
             let detail = get_item(stores, scope, &id).await?;
+            require_annotation_destination(scope, &detail.item.project, &detail.item.source_app)?;
             repair_item_projection(stores, datasets, &detail, owner_id).await?;
             return Ok((detail, false));
         }
@@ -758,6 +779,7 @@ pub async fn replace_dataset(
     input: ReplaceDatasetInput,
 ) -> Result<OwnerItemDetail, ReportError> {
     let detail = get_item(stores, scope, item_id).await?;
+    require_annotation_destination(scope, &detail.item.project, &detail.item.source_app)?;
     let expected = if_match.map(str::trim).unwrap_or("");
     if expected.is_empty() || expected != detail.item.etag {
         return Err(ReportError::Conflict(
@@ -861,6 +883,7 @@ pub async fn patch_item(
     input: PatchOwnerItemInput,
 ) -> Result<OwnerItemDetail, ReportError> {
     let detail = get_item(stores, scope, item_id).await?;
+    require_annotation_destination(scope, &detail.item.project, &detail.item.source_app)?;
     let caller = require_owner_user(scope)?;
     let authority = ControlAuthority::parse(&detail.item.control_authority);
     if !scope.can_publish_owned(&detail.item.project, caller, authority) {
