@@ -524,6 +524,17 @@ pub async fn get_dataset(
 }
 
 pub async fn upsert_dataset(db: &Db, d: &DatasetRecord) -> Result<(), ReportError> {
+    let mut tx = db.pool.begin().await?;
+    upsert_dataset_in(db, &mut tx, d).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn upsert_dataset_in(
+    _db: &Db,
+    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+    d: &DatasetRecord,
+) -> Result<(), ReportError> {
     let source_app = if d.source_app.is_empty() {
         "reports"
     } else {
@@ -562,7 +573,7 @@ pub async fn upsert_dataset(db: &Db, d: &DatasetRecord) -> Result<(), ReportErro
         .bind(&d.owner_id)
         .bind(authority)
         .bind(audience)
-        .execute(&db.pool)
+        .execute(&mut **tx)
         .await?;
     Ok(())
 }
