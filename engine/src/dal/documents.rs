@@ -95,6 +95,19 @@ pub trait DocumentStore: Send + Sync {
         schema_name: &str,
         max: usize,
     ) -> Result<Vec<RecordDoc>, ReportError>;
+    /// Reads exactly one record in its project/schema namespace.
+    async fn get_record(
+        &self,
+        project: &str,
+        schema: &str,
+        id: &str,
+    ) -> Result<Option<RecordDoc>, ReportError> {
+        Ok(self
+            .load_records(project, schema, 5000)
+            .await?
+            .into_iter()
+            .find(|doc| doc.id == id))
+    }
     /// Stores a durable result snapshot (`type: snapshot`). The ID must be new.
     async fn put_snapshot(&self, snapshot: &Value) -> Result<(), ReportError>;
     /// Reads one stored snapshot by its `_id`.
@@ -221,6 +234,25 @@ impl CouchDocuments {
 
 #[async_trait]
 impl DocumentStore for CouchDocuments {
+    async fn get_record(
+        &self,
+        project: &str,
+        schema: &str,
+        id: &str,
+    ) -> Result<Option<RecordDoc>, ReportError> {
+        let mut docs = self
+            .find(
+                json!({"_id":id,"type":RECORD_TYPE,"project":project,"schema_name":schema}),
+                None,
+                1,
+            )
+            .await?;
+        docs.pop()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| ReportError::Unavailable("Stored record could not be read".into()))
+    }
+
     async fn insert_records(&self, records: &[RecordDoc]) -> Result<InsertOutcome, ReportError> {
         let mut outcome = InsertOutcome::default();
         for chunk in records.chunks(1000) {
@@ -472,6 +504,22 @@ impl MemoryDocuments {
 
 #[async_trait]
 impl DocumentStore for MemoryDocuments {
+    async fn get_record(
+        &self,
+        project: &str,
+        schema: &str,
+        id: &str,
+    ) -> Result<Option<RecordDoc>, ReportError> {
+        self.ensure_online()?;
+        Ok(self
+            .docs
+            .read()
+            .unwrap()
+            .get(id)
+            .filter(|doc| doc.project == project && doc.schema_name == schema)
+            .cloned())
+    }
+
     async fn insert_records(&self, records: &[RecordDoc]) -> Result<InsertOutcome, ReportError> {
         self.ensure_online()?;
         let mut docs = self.docs.write().unwrap();
