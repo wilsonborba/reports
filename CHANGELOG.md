@@ -1,3 +1,8 @@
+## 3.3.6 — 2026-12-10
+
+- Require ordinary Annotations resources to use the dedicated Annotations destination, including direct owner-API creation and updates. Verified administrators retain explicit destination choice.
+- Preserve existing read/browse paths, owner isolation, idempotent creation and selected chart rendering. Legacy resources remain readable; ordinary edits cannot write back into system destinations.
+
 # Changelog
 
 All notable changes to this project are listed here. The list comes from the commit history.
