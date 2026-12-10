@@ -285,18 +285,36 @@ pub async fn capture_snapshot(
     report: &str,
     dataset: &str,
     lang: &str,
+    query: &HashMap<String, String>,
     scope: &ViewerScope,
 ) -> Result<CardSnapshotMeta, ReportError> {
     let captured_by = scope
         .user_uuid()
         .ok_or(ReportError::Unauthorized)?
         .to_string();
-    let page =
-        reports::dataset_page(svc, project, report, dataset, &[], lang, 0, 5000, scope).await?;
+    let filters = FilterParam::parse_query(query);
+    let mut page = reports::dataset_page(
+        svc, project, report, dataset, &filters, lang, 0, 5000, scope,
+    )
+    .await?;
+    // Keep the captured period in the existing metadata contract. A reopened
+    // snapshot must describe its captured rows rather than the full live range.
+    for filter in &page.descriptor.filters {
+        if filter.filter_type != "date" {
+            continue;
+        }
+        let from = query.get(&format!("f.{}.from", filter.field));
+        let to = query.get(&format!("f.{}.to", filter.field));
+        if let (Some(from), Some(to), Some(meta)) = (from, to, page.descriptor.meta.as_mut()) {
+            meta.period_start = from.clone();
+            meta.period_end = to.clone();
+            meta.freshness_mode = "snapshot".into();
+        }
+    }
     let snapshot_id = uuid::Uuid::new_v4().to_string();
     let couch_doc_id = format!("card-snapshot:{snapshot_id}");
     let captured_at = Utc::now().to_rfc3339();
-    let (open_in_reports_url, _, _) = item_urls(project, report, dataset, &HashMap::new());
+    let (open_in_reports_url, _, _) = item_urls(project, report, dataset, query);
     let total_rows = page.total_rows as i64;
     let title = page.descriptor.title.clone();
 
