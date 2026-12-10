@@ -103,6 +103,7 @@ async fn viewer_aware_search_embeds_placeholders_and_immutable_snapshots() {
             &[("x-uuid", user_a)],
             Some(json!({
                 "title": "Secret Alpha Chart",
+                "source_app": "reports",
                 "template_id": "bar-v1",
                 "template_version": 1,
                 "mapping": { "category": "x", "value": "y" },
