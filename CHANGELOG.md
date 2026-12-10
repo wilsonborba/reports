@@ -1,3 +1,7 @@
+## 3.3.7 — 2026-12-10
+
+- Include authoritative owner identity in the private owner-item summary so Notes can verify and recover a recorded chart save. Preserve public dataset responses and strict cross-owner access checks.
+
 ## 3.3.6 — 2026-12-10
 
 - Require ordinary Annotations resources to use the dedicated Annotations destination, including direct owner-API creation and updates. Verified administrators retain explicit destination choice.
