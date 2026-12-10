@@ -100,7 +100,7 @@ async fn viewer_aware_search_embeds_placeholders_and_immutable_snapshots() {
         .call(
             "POST",
             "/me/projects/cortex/items",
-            &[("x-uuid", user_a)],
+            &[("x-uuid", user_a), ("x-access-level", "1")],
             Some(json!({
                 "title": "Secret Alpha Chart",
                 "source_app": "reports",
@@ -201,7 +201,11 @@ async fn viewer_aware_search_embeds_placeholders_and_immutable_snapshots() {
         .call(
             "PUT",
             &format!("/me/items/{item_id}/dataset"),
-            &[("x-uuid", user_a), ("if-match", &etag1)],
+            &[
+                ("x-uuid", user_a),
+                ("x-access-level", "1"),
+                ("if-match", &etag1),
+            ],
             Some(json!({ "rows": [{ "x": "V2", "y": 99 }] })),
         )
         .await;
