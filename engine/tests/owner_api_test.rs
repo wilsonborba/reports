@@ -2,7 +2,7 @@ mod common;
 
 use axum::http::StatusCode;
 use common::*;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 async fn call_with_headers(
     t: &TestApp,
@@ -32,13 +32,21 @@ const USER_2: &str = "22222222-2222-4222-8222-222222222222";
 async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let t = TestApp::new().await;
     t.seed_cortex().await;
+    let (status, value) = t
+        .service(
+            "PUT",
+            "/projects/annotations/admin/project",
+            json!({"name":{"en":"Annotations"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
     seed_owner_chart_template(&t).await;
 
     // Invalid mapping is rejected before storage.
     let (st, _) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/cortex/items",
+        "/me/projects/annotations/items",
         Some(USER_1),
         &[],
         Some(json!({
@@ -56,7 +64,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (st, _) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/cortex/items",
+        "/me/projects/annotations/items",
         Some(USER_1),
         &[],
         Some(json!({
@@ -81,7 +89,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (st1, created1) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/cortex/items",
+        "/me/projects/annotations/items",
         Some(USER_1),
         &[("idempotency-key", "req-abc")],
         Some(payload.clone()),
@@ -92,8 +100,14 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     assert_eq!(created1["item"]["audience"], "personal");
     assert_eq!(created1["item"]["owner_id"], USER_1);
     let (read_status, restored) = call_with_headers(
-        &t, "GET", &format!("/me/items/{item_id}"), Some(USER_1), &[], None,
-    ).await;
+        &t,
+        "GET",
+        &format!("/me/items/{item_id}"),
+        Some(USER_1),
+        &[],
+        None,
+    )
+    .await;
     assert_eq!(read_status, StatusCode::OK);
     // Notes verifies this authoritative field before recovering a recorded receipt.
     assert_eq!(restored["item"]["owner_id"], USER_1);
@@ -103,7 +117,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (status, preview) = call_with_headers(
         &t,
         "GET",
-        &format!("/projects/cortex/reports/{slug}/datasets/primary"),
+        &format!("/projects/annotations/reports/{slug}/datasets/primary"),
         Some(USER_1),
         &[],
         None,
@@ -115,15 +129,17 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     assert_eq!(preview["visual"]["options"]["legend"], "true");
 
     // A pre-upgrade chart has valid stored metadata but no visual projection.
-    sqlx::query("DELETE FROM report_card_visuals WHERE project_slug='cortex' AND report_slug=$1")
-        .bind(slug)
-        .execute(&t.state.stores.db.pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "DELETE FROM report_card_visuals WHERE project_slug='annotations' AND report_slug=$1",
+    )
+    .bind(slug)
+    .execute(&t.state.stores.db.pool)
+    .await
+    .unwrap();
     let (status, legacy_preview) = call_with_headers(
         &t,
         "GET",
-        &format!("/projects/cortex/reports/{slug}/datasets/primary"),
+        &format!("/projects/annotations/reports/{slug}/datasets/primary"),
         Some(USER_1),
         &[],
         None,
@@ -135,7 +151,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (st2, created2) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/cortex/items",
+        "/me/projects/annotations/items",
         Some(USER_1),
         &[("idempotency-key", "req-abc")],
         Some(payload),
@@ -193,7 +209,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (status, preview) = call_with_headers(
         &t,
         "GET",
-        &format!("/projects/cortex/reports/{slug}/datasets/primary"),
+        &format!("/projects/annotations/reports/{slug}/datasets/primary"),
         Some(USER_1),
         &[],
         None,
@@ -206,14 +222,14 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
         .state
         .stores
         .docs
-        .load_records("cortex", "owner-chart-v1", 5000)
+        .load_records("annotations", "owner-chart-v1", 5000)
         .await
         .unwrap()
         .len();
     let (status, _) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/cortex/items",
+        "/me/projects/annotations/items",
         Some(USER_1),
         &[],
         Some(
@@ -227,7 +243,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
         t.state
             .stores
             .docs
-            .load_records("cortex", "owner-chart-v1", 5000)
+            .load_records("annotations", "owner-chart-v1", 5000)
             .await
             .unwrap()
             .len(),
@@ -247,7 +263,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (status, preview) = call_with_headers(
         &t,
         "GET",
-        &format!("/projects/cortex/reports/{slug}/datasets/primary"),
+        &format!("/projects/annotations/reports/{slug}/datasets/primary"),
         Some(USER_1),
         &[],
         None,
@@ -305,12 +321,20 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
 async fn making_one_personal_item_public_never_exposes_another_personal_item() {
     let t = TestApp::new().await;
     t.seed_cortex().await;
+    let (status, value) = t
+        .service(
+            "PUT",
+            "/projects/annotations/admin/project",
+            json!({"name":{"en":"Annotations"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
     seed_owner_chart_template(&t).await;
 
     let (st1, created1) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/cortex/items",
+        "/me/projects/annotations/items",
         Some(USER_1),
         &[],
         Some(json!({
@@ -334,7 +358,7 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
     let (st2, created2) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/cortex/items",
+        "/me/projects/annotations/items",
         Some(USER_1),
         &[],
         Some(json!({
@@ -363,7 +387,7 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
         let (st, _) = call_with_headers(
             &t,
             "GET",
-            &format!("/projects/cortex/reports/{report}"),
+            &format!("/projects/annotations/reports/{report}"),
             Some(USER_2),
             &[],
             None,
@@ -373,7 +397,7 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
         let (st, _) = call_with_headers(
             &t,
             "GET",
-            &format!("/projects/cortex/reports/{report}/datasets/{dataset}"),
+            &format!("/projects/annotations/reports/{report}/datasets/{dataset}"),
             Some(USER_2),
             &[],
             None,
@@ -401,7 +425,7 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
     let (st, rep1_view) = call_with_headers(
         &t,
         "GET",
-        &format!("/projects/cortex/reports/{report1}"),
+        &format!("/projects/annotations/reports/{report1}"),
         Some(USER_2),
         &[],
         None,
@@ -413,7 +437,7 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
     let (st, ds1_page) = call_with_headers(
         &t,
         "GET",
-        &format!("/projects/cortex/reports/{report1}/datasets/{dataset1}"),
+        &format!("/projects/annotations/reports/{report1}/datasets/{dataset1}"),
         Some(USER_2),
         &[],
         None,
@@ -426,12 +450,10 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
 
     let (st, embed1_desc) = call_with_headers(&t, "GET", &embed1, Some(USER_2), &[], None).await;
     assert_eq!(st, StatusCode::OK);
-    assert!(
-        embed1_desc["embed_url"]
-            .as_str()
-            .unwrap()
-            .contains(&report1)
-    );
+    assert!(embed1_desc["embed_url"]
+        .as_str()
+        .unwrap()
+        .contains(&report1));
 
     // User B still cannot read item 2 through owner API, report view, dataset page, or embed.
     let (st, _) = call_with_headers(
@@ -448,7 +470,7 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
     let (st, _) = call_with_headers(
         &t,
         "GET",
-        &format!("/projects/cortex/reports/{report2}"),
+        &format!("/projects/annotations/reports/{report2}"),
         Some(USER_2),
         &[],
         None,
@@ -459,7 +481,7 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
     let (st, _) = call_with_headers(
         &t,
         "GET",
-        &format!("/projects/cortex/reports/{report2}/datasets/{dataset2}"),
+        &format!("/projects/annotations/reports/{report2}/datasets/{dataset2}"),
         Some(USER_2),
         &[],
         None,
@@ -474,7 +496,7 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
     let (st, owner_ds2) = call_with_headers(
         &t,
         "GET",
-        &format!("/projects/cortex/reports/{report2}/datasets/{dataset2}"),
+        &format!("/projects/annotations/reports/{report2}/datasets/{dataset2}"),
         Some(USER_1),
         &[],
         None,
@@ -488,6 +510,14 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
 async fn visual_write_failure_is_retryable_without_duplicate_or_partial_data_and_config() {
     let t = TestApp::new().await;
     t.seed_cortex().await;
+    let (status, value) = t
+        .service(
+            "PUT",
+            "/projects/annotations/admin/project",
+            json!({"name":{"en":"Annotations"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
     seed_owner_chart_template(&t).await;
     let payload = json!({"title":"Retry chart","template_id":"bar-v1","template_version":1,
         "mapping":{"category":"x","value":"y"},"config":{"legend":true},
@@ -500,7 +530,7 @@ async fn visual_write_failure_is_retryable_without_duplicate_or_partial_data_and
     let (status, _) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/cortex/items",
+        "/me/projects/annotations/items",
         Some(USER_1),
         &[("idempotency-key", "failed-projection")],
         Some(payload.clone()),
@@ -523,7 +553,7 @@ async fn visual_write_failure_is_retryable_without_duplicate_or_partial_data_and
     let (status, created) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/cortex/items",
+        "/me/projects/annotations/items",
         Some(USER_1),
         &[("idempotency-key", "failed-projection")],
         Some(payload),
@@ -533,7 +563,7 @@ async fn visual_write_failure_is_retryable_without_duplicate_or_partial_data_and
     let id = created["item"]["id"].as_str().unwrap();
     let slug = created["item"]["report_slug"].as_str().unwrap();
     let etag = created["item"]["etag"].as_str().unwrap();
-    let preview_path = format!("/projects/cortex/reports/{slug}/datasets/primary");
+    let preview_path = format!("/projects/annotations/reports/{slug}/datasets/primary");
     sqlx::query(fail)
         .execute(&t.state.stores.db.pool)
         .await
@@ -628,6 +658,14 @@ async fn owner_source_order_preserves_equal_categories_reopen_sort_filter_page_a
     use reports::domain::datasets::spec::{FilterSpec, SortSpec};
     let t = TestApp::new().await;
     t.seed_cortex().await;
+    let (status, value) = t
+        .service(
+            "PUT",
+            "/projects/annotations/admin/project",
+            json!({"name":{"en":"Annotations"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
     seed_owner_chart_template(&t).await;
     let labels = [
         "Z", "A", "Z", "M", "A", "Q", "Z", "B", "R", "A", "C", "Z", "A", "N",
@@ -637,20 +675,20 @@ async fn owner_source_order_preserves_equal_categories_reopen_sort_filter_page_a
         .enumerate()
         .map(|(i, x)| json!({"x":x,"y":i+1}))
         .collect();
-    let (status,created)=call_with_headers(&t,"POST","/me/projects/cortex/items",Some(USER_1),&[],
+    let (status,created)=call_with_headers(&t,"POST","/me/projects/annotations/items",Some(USER_1),&[],
         Some(json!({"template_id":"bar-v1","template_version":1,"mapping":{"category":"x","value":"y"},"rows":rows}))).await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let slug = created["item"]["report_slug"].as_str().unwrap();
-    let path = format!("/projects/cortex/reports/{slug}/datasets/primary");
+    let path = format!("/projects/annotations/reports/{slug}/datasets/primary");
     let (_, preview) = call_with_headers(&t, "GET", &path, Some(USER_1), &[], None).await;
     assert_eq!(preview["rows"], json!(rows));
-    let record = catalog::get_dataset(&t.state.stores.db, "cortex", slug, "primary")
+    let record = catalog::get_dataset(&t.state.stores.db, "annotations", slug, "primary")
         .await
         .unwrap()
         .unwrap();
     t.state
         .datasets
-        .records_changed("cortex", record.spec.source.as_deref().unwrap())
+        .records_changed("annotations", record.spec.source.as_deref().unwrap())
         .await;
     let (_, reopened) = call_with_headers(&t, "GET", &path, Some(USER_1), &[], None).await;
     assert_eq!(reopened["rows"], json!(rows));
@@ -666,7 +704,7 @@ async fn owner_source_order_preserves_equal_categories_reopen_sort_filter_page_a
     assert_eq!(page["rows"], json!(&rows[3..7]));
     let mut calc = calculations::get(
         &t.state.stores.db,
-        "cortex",
+        "annotations",
         &record.calculation_id,
         record.calculation_version,
     )
@@ -748,6 +786,21 @@ async fn annotations_destination_blocks_direct_bypass_and_legacy_edits_but_prese
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    // source_app is content metadata, never authority to select a system project.
+    for source in ["reports", "cortex", "custom"] {
+        let mut spoofed = input.clone();
+        spoofed["source_app"] = json!(source);
+        let (status, _) = call_with_headers(
+            &t,
+            "POST",
+            "/me/projects/cortex/items",
+            Some(USER_1),
+            &[],
+            Some(spoofed),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
     let (status, first) = call_with_headers(
         &t,
         "POST",
@@ -790,6 +843,12 @@ async fn annotations_destination_blocks_direct_bypass_and_legacy_edits_but_prese
     .await;
     assert_eq!(status, StatusCode::CREATED, "{legacy}");
     let uri = format!("/me/items/{}", legacy["item"]["id"].as_str().unwrap());
+    // Even an older resource labeled as another app cannot bypass the destination policy.
+    sqlx::query("UPDATE user_chart_items SET source_app='reports' WHERE id=$1")
+        .bind(legacy["item"]["id"].as_str().unwrap())
+        .execute(&t.state.stores.db.pool)
+        .await
+        .unwrap();
     let (status, _) = call_with_headers(
         &t,
         "PATCH",
@@ -813,4 +872,17 @@ async fn annotations_destination_blocks_direct_bypass_and_legacy_edits_but_prese
     let (status, read) = call_with_headers(&t, "GET", &uri, Some(USER_1), &[], None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(read["rows"][0]["y"], 10);
+    let (status, changed) = call_with_headers(
+        &t,
+        "PATCH",
+        &uri,
+        Some(USER_1),
+        &[
+            ("x-access-level", "1"),
+            ("if-match", read["item"]["etag"].as_str().unwrap()),
+        ],
+        Some(json!({"config":{"legend":false}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
 }
