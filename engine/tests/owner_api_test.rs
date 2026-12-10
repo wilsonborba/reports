@@ -27,6 +27,7 @@ const USER_2: &str = "22222222-2222-4222-8222-222222222222";
 async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let t = TestApp::new().await;
     t.seed_cortex().await;
+    seed_owner_chart_template(&t).await;
 
     // Invalid mapping is rejected before storage.
     let (st, _) = call_with_headers(
@@ -85,6 +86,20 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let item_id = created1["item"]["id"].as_str().unwrap().to_string();
     assert_eq!(created1["item"]["audience"], "personal");
     let etag1 = created1["item"]["etag"].as_str().unwrap().to_string();
+    let slug = created1["item"]["report_slug"].as_str().unwrap();
+    let (status, preview) = call_with_headers(
+        &t,
+        "GET",
+        &format!("/projects/cortex/reports/{slug}/datasets/primary"),
+        Some(USER_1),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["visual"]["template"], "bar-v1");
+    assert_eq!(preview["visual"]["mapping"]["value"], json!(["y"]));
+    assert_eq!(preview["visual"]["options"]["legend"], "true");
 
     let (st2, created2) = call_with_headers(
         &t,
@@ -134,6 +149,71 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(replaced["item"]["row_count"], 1);
     assert_ne!(replaced["item"]["etag"], etag1);
+    let (status, preview) = call_with_headers(
+        &t,
+        "GET",
+        &format!("/projects/cortex/reports/{slug}/datasets/primary"),
+        Some(USER_1),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["visual"]["template"], "bar-v1");
+    assert_eq!(preview["rows"][0]["y"], 30);
+    let before = t
+        .state
+        .stores
+        .docs
+        .load_records("cortex", "owner-chart-v1", 5000)
+        .await
+        .unwrap()
+        .len();
+    let (status, _) = call_with_headers(
+        &t,
+        "POST",
+        "/me/projects/cortex/items",
+        Some(USER_1),
+        &[],
+        Some(
+            json!({"template_id":"unpublished-template","template_version":1,
+            "mapping":{"category":"x","value":"y"},"rows":[{"x":"A","y":12}]}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        t.state
+            .stores
+            .docs
+            .load_records("cortex", "owner-chart-v1", 5000)
+            .await
+            .unwrap()
+            .len(),
+        before
+    );
+
+    let (status, patched_config) = call_with_headers(
+        &t,
+        "PATCH",
+        &format!("/me/items/{item_id}"),
+        Some(USER_1),
+        &[],
+        Some(json!({"config":{"legend":false}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{patched_config}");
+    let (status, preview) = call_with_headers(
+        &t,
+        "GET",
+        &format!("/projects/cortex/reports/{slug}/datasets/primary"),
+        Some(USER_1),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    assert_eq!(preview["visual"]["options"]["legend"], "false");
 
     // Visibility change to public updates only this item's audience.
     let (st, patched) = call_with_headers(
@@ -184,6 +264,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
 async fn making_one_personal_item_public_never_exposes_another_personal_item() {
     let t = TestApp::new().await;
     t.seed_cortex().await;
+    seed_owner_chart_template(&t).await;
 
     let (st1, created1) = call_with_headers(
         &t,
