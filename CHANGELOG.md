@@ -2,6 +2,11 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.3.4] - 2026-12-10
+
+- Existing charts with a known published stored template display it even when an older server never wrote their visual binding. A same-key creation retry repairs its original item.
+- Data replacement and settings updates commit the dataset pointer, visual binding and owner metadata together. A failed binding write retains the old data/configuration and ETag for retry. Invalid or unregistered legacy template metadata retains the prior automatic view.
+
 ## [3.3.3] - 2026-12-10
 
 - Owner-created charts bind the selected published template, mapped fields and options to their generated dataset. Preview, note cards and replacement data retain the chosen visualization. Settings changes refresh the binding.
