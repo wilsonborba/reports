@@ -19,6 +19,8 @@ pub const DEFAULT_MAX_UPLOAD_RECORDS: usize = 1000;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OwnerItemSummary {
+    /// Operational ownership, returned only by authenticated owner/admin routes.
+    pub owner_id: String,
     pub id: String,
     pub project: String,
     pub report_slug: String,
@@ -254,6 +256,7 @@ fn map_summary(row: &sqlx::any::AnyRow, row_count: usize) -> Result<OwnerItemSum
     let report_slug: String = row.try_get("report_slug")?;
     let dataset_id: String = row.try_get("dataset_id")?;
     Ok(OwnerItemSummary {
+        owner_id: row.try_get("owner_id")?,
         embed_url: format!("/projects/{project}/showcase/{report_slug}/cards/{dataset_id}/embed"),
         id,
         project,
