@@ -303,7 +303,7 @@ fn owner_fields(mapping: &Value, rows: &[Value]) -> Vec<FieldSpec> {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn publish_owner_dataset(
+async fn stage_owner_dataset(
     stores: &Stores,
     project: &str,
     item_id: &str,
@@ -315,7 +315,7 @@ async fn publish_owner_dataset(
     audience: Audience,
     mapping: &Value,
     rows: &[Value],
-) -> Result<(), ReportError> {
+) -> Result<DatasetRecord, ReportError> {
     let calc_id = format!("owner-calc-{item_id}");
     let prev_ver: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(version), 0) FROM calculation_versions WHERE project_slug = $1 AND calculation_id = $2",
@@ -386,7 +386,118 @@ async fn publish_owner_dataset(
         control_authority: ControlAuthority::UserOwned.as_str().to_string(),
         audience: audience.as_str().to_string(),
     };
-    catalog::upsert_dataset(&stores.db, &dataset_rec).await?;
+    Ok(dataset_rec)
+}
+
+/// Pure read fallback for pre-upgrade charts. The dataset service calls this
+/// only after dataset access succeeds. Missing/invalid old template metadata
+/// keeps its legacy automatic chart; a known published contract is honored.
+pub async fn legacy_visual_binding(
+    stores: &Stores,
+    record: &DatasetRecord,
+) -> Result<Option<CardVisualBinding>, ReportError> {
+    let row = sqlx::query(
+        "SELECT template_id, template_version, couch_doc_id FROM user_chart_items
+        WHERE project_slug=$1 AND report_slug=$2 AND dataset_id=$3 AND owner_id=$4",
+    )
+    .bind(&record.project)
+    .bind(&record.report_slug)
+    .bind(&record.dataset_id)
+    .bind(&record.owner_id)
+    .fetch_optional(&stores.db.pool)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let doc_id: String = row.try_get("couch_doc_id")?;
+    let Some(doc) = stores
+        .docs
+        .get_record(&record.project, "owner-chart-v1", &doc_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let rows = doc.payload["rows"].as_array().cloned().unwrap_or_default();
+    let template: String = row.try_get("template_id")?;
+    let version: i64 = row.try_get("template_version")?;
+    match validated_visual_binding(
+        stores,
+        &template,
+        version,
+        &doc.payload["mapping"],
+        &doc.payload["config"],
+        &rows,
+    )
+    .await
+    {
+        Ok(binding) => Ok(Some(binding)),
+        Err(ReportError::BadRequest(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// A failed initial projection retains the idempotency intent in user_chart_items.
+/// Retrying the same creation repairs that exact item instead of making a duplicate.
+async fn repair_item_projection(
+    stores: &Stores,
+    datasets: &DatasetService,
+    detail: &OwnerItemDetail,
+    owner_id: &str,
+) -> Result<(), ReportError> {
+    let binding = validated_visual_binding(
+        stores,
+        &detail.item.template_id,
+        detail.item.template_version,
+        &detail.mapping,
+        &detail.config,
+        &detail.rows,
+    )
+    .await?;
+    let record = catalog::get_dataset(
+        &stores.db,
+        &detail.item.project,
+        &detail.item.report_slug,
+        &detail.item.dataset_id,
+    )
+    .await?;
+    let record = if let Some(record) = record {
+        record
+    } else {
+        let report =
+            catalog::get_report(&stores.db, &detail.item.project, &detail.item.report_slug)
+                .await?
+                .ok_or_else(|| ReportError::NotFound("Chart report unavailable".into()))?;
+        stage_owner_dataset(
+            stores,
+            &detail.item.project,
+            &detail.item.id,
+            &detail.item.report_slug,
+            &detail.item.dataset_id,
+            report
+                .title
+                .get("en")
+                .map(String::as_str)
+                .unwrap_or("Chart"),
+            &detail.item.source_app,
+            owner_id,
+            Audience::parse(&detail.item.audience),
+            &detail.mapping,
+            &detail.rows,
+        )
+        .await?
+    };
+    let mut tx = stores.db.pool.begin().await?;
+    catalog::upsert_dataset_in(&stores.db, &mut tx, &record).await?;
+    templates::write_card_visual_in(
+        &mut tx,
+        &record.project,
+        &record.report_slug,
+        &record.dataset_id,
+        &binding,
+    )
+    .await?;
+    tx.commit().await?;
+    datasets
+        .invalidate_visibility_change(&record.project, &record.report_slug)
+        .await;
     Ok(())
 }
 
@@ -428,6 +539,7 @@ pub async fn create_item(
         {
             let id: String = existing.try_get("id")?;
             let detail = get_item(stores, scope, &id).await?;
+            repair_item_projection(stores, datasets, &detail, owner_id).await?;
             return Ok((detail, false));
         }
     }
@@ -499,7 +611,7 @@ pub async fn create_item(
         audience: audience.as_str().to_string(),
     };
     catalog::upsert_report(&stores.db, &rep).await?;
-    publish_owner_dataset(
+    let dataset = stage_owner_dataset(
         stores,
         project,
         &item_id,
@@ -513,8 +625,6 @@ pub async fn create_item(
         &input.rows,
     )
     .await?;
-
-    templates::bind_card_visual(&stores.db, project, &report_slug, &dataset_id, &binding).await?;
 
     sqlx::query(
         "INSERT INTO user_chart_items(
@@ -538,6 +648,10 @@ pub async fn create_item(
     .execute(&stores.db.pool)
     .await?;
 
+    let mut tx = stores.db.pool.begin().await?;
+    catalog::upsert_dataset_in(&stores.db, &mut tx, &dataset).await?;
+    templates::write_card_visual_in(&mut tx, project, &report_slug, &dataset_id, &binding).await?;
+    tx.commit().await?;
     datasets.catalog_changed(project).await;
     let detail = get_item(stores, scope, &item_id).await?;
     Ok((detail, true))
@@ -568,13 +682,10 @@ pub async fn get_item(
     }
 
     let doc_id: String = row.try_get("couch_doc_id")?;
-    let docs = stores
+    let doc = stores
         .docs
-        .load_records(&project, "owner-chart-v1", 5000)
-        .await?;
-    let doc = docs
-        .into_iter()
-        .find(|d| d.id == doc_id)
+        .get_record(&project, "owner-chart-v1", &doc_id)
+        .await?
         .ok_or_else(|| ReportError::NotFound("item payload not found".into()))?;
 
     let rows = doc.payload["rows"].as_array().cloned().unwrap_or_default();
@@ -647,19 +758,9 @@ pub async fn replace_dataset(
     let new_doc_id = rec.id.clone();
     stores.docs.insert_records(&[rec]).await?;
 
-    sqlx::query(
-        "UPDATE user_chart_items SET couch_doc_id = $1, etag = $2, updated_at = $3 WHERE id = $4",
-    )
-    .bind(&new_doc_id)
-    .bind(&new_etag)
-    .bind(ts)
-    .bind(item_id)
-    .execute(&stores.db.pool)
-    .await?;
-
     let owner_id = require_owner_user(scope)?.to_string();
     let audience = Audience::parse(&detail.item.audience);
-    publish_owner_dataset(
+    let dataset = stage_owner_dataset(
         stores,
         &detail.item.project,
         item_id,
@@ -674,14 +775,27 @@ pub async fn replace_dataset(
     )
     .await?;
 
-    templates::bind_card_visual(
-        &stores.db,
+    let mut tx = stores.db.pool.begin().await?;
+    catalog::upsert_dataset_in(&stores.db, &mut tx, &dataset).await?;
+    templates::write_card_visual_in(
+        &mut tx,
         &detail.item.project,
         &detail.item.report_slug,
         &detail.item.dataset_id,
         &binding,
     )
     .await?;
+    sqlx::query(
+        "UPDATE user_chart_items SET couch_doc_id = $1, etag = $2, updated_at = $3 WHERE id = $4",
+    )
+    .bind(&new_doc_id)
+    .bind(&new_etag)
+    .bind(ts)
+    .bind(item_id)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
     datasets
         .invalidate_visibility_change(&detail.item.project, &detail.item.report_slug)
         .await;
@@ -711,6 +825,8 @@ pub async fn patch_item(
     let new_etag = format!("\"{}\"", new_id());
     let ts = now_secs();
 
+    let mut projection = None;
+    let mut next_doc = None;
     if input.config.is_some() || input.mapping.is_some() {
         let mapping = input.mapping.unwrap_or(detail.mapping);
         let config = input.config.unwrap_or(detail.config);
@@ -741,12 +857,7 @@ pub async fn patch_item(
         );
         let new_doc_id = rec.id.clone();
         stores.docs.insert_records(&[rec]).await?;
-        sqlx::query("UPDATE user_chart_items SET couch_doc_id = $1 WHERE id = $2")
-            .bind(&new_doc_id)
-            .bind(item_id)
-            .execute(&stores.db.pool)
-            .await?;
-        publish_owner_dataset(
+        let dataset = stage_owner_dataset(
             stores,
             &detail.item.project,
             item_id,
@@ -760,8 +871,15 @@ pub async fn patch_item(
             &detail.rows,
         )
         .await?;
-        templates::bind_card_visual(
-            &stores.db,
+        projection = Some((dataset, binding));
+        next_doc = Some(new_doc_id);
+    }
+
+    let mut tx = stores.db.pool.begin().await?;
+    if let Some((dataset, binding)) = projection {
+        catalog::upsert_dataset_in(&stores.db, &mut tx, &dataset).await?;
+        templates::write_card_visual_in(
+            &mut tx,
             &detail.item.project,
             &detail.item.report_slug,
             &detail.item.dataset_id,
@@ -769,7 +887,13 @@ pub async fn patch_item(
         )
         .await?;
     }
-
+    if let Some(doc) = next_doc {
+        sqlx::query("UPDATE user_chart_items SET couch_doc_id=$1 WHERE id=$2")
+            .bind(doc)
+            .bind(item_id)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(
         "UPDATE user_chart_items SET audience = $1, etag = $2, updated_at = $3 WHERE id = $4",
     )
@@ -777,7 +901,7 @@ pub async fn patch_item(
     .bind(&new_etag)
     .bind(ts)
     .bind(item_id)
-    .execute(&stores.db.pool)
+    .execute(&mut *tx)
     .await?;
 
     sqlx::query(
@@ -787,7 +911,7 @@ pub async fn patch_item(
     .bind(new_audience.as_str())
     .bind(&detail.item.project)
     .bind(&detail.item.report_slug)
-    .execute(&stores.db.pool)
+    .execute(&mut *tx)
     .await?;
 
     sqlx::query(
@@ -797,9 +921,10 @@ pub async fn patch_item(
     .bind(new_audience.as_str())
     .bind(&detail.item.project)
     .bind(&detail.item.report_slug)
-    .execute(&stores.db.pool)
+    .execute(&mut *tx)
     .await?;
 
+    tx.commit().await?;
     datasets
         .invalidate_visibility_change(&detail.item.project, &detail.item.report_slug)
         .await;

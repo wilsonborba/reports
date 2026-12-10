@@ -101,6 +101,24 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     assert_eq!(preview["visual"]["mapping"]["value"], json!(["y"]));
     assert_eq!(preview["visual"]["options"]["legend"], "true");
 
+    // A pre-upgrade chart has valid stored metadata but no visual projection.
+    sqlx::query("DELETE FROM report_card_visuals WHERE project_slug='cortex' AND report_slug=$1")
+        .bind(slug)
+        .execute(&t.state.stores.db.pool)
+        .await
+        .unwrap();
+    let (status, legacy_preview) = call_with_headers(
+        &t,
+        "GET",
+        &format!("/projects/cortex/reports/{slug}/datasets/primary"),
+        Some(USER_1),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(legacy_preview["visual"]["template"], "bar-v1");
+
     let (st2, created2) = call_with_headers(
         &t,
         "POST",
@@ -112,6 +130,16 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     .await;
     assert_eq!(st2, StatusCode::OK);
     assert_eq!(created2["item"]["id"], item_id);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM report_card_visuals WHERE report_slug=$1"
+        )
+        .bind(slug)
+        .fetch_one(&t.state.stores.db.pool)
+        .await
+        .unwrap(),
+        1
+    );
 
     // Other user cannot read, replace, patch, or delete user-1's item.
     let (st, _) = call_with_headers(
@@ -439,4 +467,142 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert!(owner_ds2.to_string().contains("SecretChartRow"));
+}
+
+#[tokio::test]
+async fn visual_write_failure_is_retryable_without_duplicate_or_partial_data_and_config() {
+    let t = TestApp::new().await;
+    t.seed_cortex().await;
+    seed_owner_chart_template(&t).await;
+    let payload = json!({"title":"Retry chart","template_id":"bar-v1","template_version":1,
+        "mapping":{"category":"x","value":"y"},"config":{"legend":true},
+        "rows":[{"x":"A","y":10}]});
+    let fail = "CREATE TRIGGER fail_visual BEFORE INSERT ON report_card_visuals BEGIN SELECT RAISE(ABORT, 'synthetic binding failure'); END";
+    sqlx::query(fail)
+        .execute(&t.state.stores.db.pool)
+        .await
+        .unwrap();
+    let (status, _) = call_with_headers(
+        &t,
+        "POST",
+        "/me/projects/cortex/items",
+        Some(USER_1),
+        &[("idempotency-key", "failed-projection")],
+        Some(payload.clone()),
+    )
+    .await;
+    assert!(status.is_server_error());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM user_chart_items WHERE idempotency_key='failed-projection'"
+        )
+        .fetch_one(&t.state.stores.db.pool)
+        .await
+        .unwrap(),
+        1
+    );
+    sqlx::query("DROP TRIGGER fail_visual")
+        .execute(&t.state.stores.db.pool)
+        .await
+        .unwrap();
+    let (status, created) = call_with_headers(
+        &t,
+        "POST",
+        "/me/projects/cortex/items",
+        Some(USER_1),
+        &[("idempotency-key", "failed-projection")],
+        Some(payload),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let id = created["item"]["id"].as_str().unwrap();
+    let slug = created["item"]["report_slug"].as_str().unwrap();
+    let etag = created["item"]["etag"].as_str().unwrap();
+    let preview_path = format!("/projects/cortex/reports/{slug}/datasets/primary");
+    sqlx::query(fail)
+        .execute(&t.state.stores.db.pool)
+        .await
+        .unwrap();
+    let replace = json!({"rows":[{"x":"B","y":99}]});
+    let (status, _) = call_with_headers(
+        &t,
+        "PUT",
+        &format!("/me/items/{id}/dataset"),
+        Some(USER_1),
+        &[("if-match", etag)],
+        Some(replace.clone()),
+    )
+    .await;
+    assert!(status.is_server_error());
+    let (_, unchanged) = call_with_headers(
+        &t,
+        "GET",
+        &format!("/me/items/{id}"),
+        Some(USER_1),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(unchanged["item"]["etag"], etag);
+    assert_eq!(unchanged["rows"][0]["y"], 10);
+    let (_, preview) = call_with_headers(&t, "GET", &preview_path, Some(USER_1), &[], None).await;
+    assert_eq!(preview["rows"][0]["y"], 10);
+    assert_eq!(preview["visual"]["template"], "bar-v1");
+    let (status, _) = call_with_headers(
+        &t,
+        "PATCH",
+        &format!("/me/items/{id}"),
+        Some(USER_1),
+        &[],
+        Some(json!({"config":{"legend":false}})),
+    )
+    .await;
+    assert!(status.is_server_error());
+    let (_, unchanged) = call_with_headers(
+        &t,
+        "GET",
+        &format!("/me/items/{id}"),
+        Some(USER_1),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(unchanged["config"]["legend"], true);
+    assert_eq!(unchanged["item"]["etag"], etag);
+    sqlx::query("DROP TRIGGER fail_visual")
+        .execute(&t.state.stores.db.pool)
+        .await
+        .unwrap();
+    let (status, replaced) = call_with_headers(
+        &t,
+        "PUT",
+        &format!("/me/items/{id}/dataset"),
+        Some(USER_1),
+        &[("if-match", etag)],
+        Some(replace),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{replaced}");
+    let (status, _) = call_with_headers(
+        &t,
+        "PATCH",
+        &format!("/me/items/{id}"),
+        Some(USER_1),
+        &[],
+        Some(json!({"config":{"legend":false}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, preview) = call_with_headers(&t, "GET", &preview_path, Some(USER_1), &[], None).await;
+    assert_eq!(preview["rows"][0]["y"], 99);
+    assert_eq!(preview["visual"]["options"]["legend"], "false");
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM user_chart_items WHERE idempotency_key='failed-projection'"
+        )
+        .fetch_one(&t.state.stores.db.pool)
+        .await
+        .unwrap(),
+        1
+    );
 }
