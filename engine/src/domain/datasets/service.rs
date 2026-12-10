@@ -833,6 +833,10 @@ impl DatasetService {
             &record.dataset_id,
         )
         .await?;
+        let visual = match visual {
+            Some(binding) => Some(binding),
+            None => crate::domain::owner::legacy_visual_binding(&self.stores, record).await?,
+        };
         Ok(DatasetPage {
             descriptor: self.describe(record, lang).await?,
             language: lang.to_string(),
