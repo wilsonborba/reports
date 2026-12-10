@@ -2,6 +2,11 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.3.3] - 2026-12-10
+
+- Owner-created charts bind the selected published template, mapped fields and options to their generated dataset. Preview, note cards and replacement data retain the chosen visualization. Settings changes refresh the binding.
+- Validate template publication, slots, source field types and options before writing chart documents. Existing note and owner-chart document schemas are unchanged (Annotations #92).
+
 ## [3.3.2] - 2026-12-10
 
 - Card snapshot capture honors the source's declared filters. Date-filtered snapshots preserve the selected period in existing metadata, so reopening the captured content agrees with the preview (Annotations #80).
