@@ -233,3 +233,72 @@ async fn viewer_aware_search_embeds_placeholders_and_immutable_snapshots() {
         .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn selected_period_snapshot_keeps_filtered_rows_and_existing_metadata_shape() {
+    let t = TestApp::new().await;
+    t.seed_cortex().await;
+    let mut definition = definition("tokens-by-provider");
+    definition["filters"] = json!([
+        {"field":"provider","type":"category","label":{"en":"Provider"}},
+        {"field":"day","type":"date","label":{"en":"Date"}}
+    ]);
+    let version = t
+        .publish_calculation("cortex", "tokens-by-provider", definition)
+        .await;
+    let mut binding = dataset("tokens-by-provider", "public");
+    binding["calculation_version"] = json!(version);
+    let (status, value) = t
+        .service(
+            "PUT",
+            "/projects/cortex/admin/reports/token-usage/datasets/tokens-by-provider",
+            binding,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let mut first = event("period-first", "ollama", "local", 11, 10, true);
+    first["payload"]["day"] = json!("2026-10-20");
+    let mut second = event("period-second", "ollama", "local", 23, 10, true);
+    second["payload"]["day"] = json!("2026-10-21");
+    assert_eq!(
+        t.ingest(json!([first, second])).await.0,
+        StatusCode::CREATED
+    );
+    let base = "/projects/cortex/reports/token-usage/cards/tokens-by-provider/snapshots";
+    let (status, meta, _) = t
+        .call(
+            "POST",
+            &format!("{base}?f.day.from=2026-10-20&f.day.to=2026-10-20"),
+            &[("x-uuid", ALICE)],
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{meta}");
+    let id = meta["id"].as_str().unwrap();
+    let (status, saved, _) = t
+        .call(
+            "GET",
+            &format!("{base}/{id}/content"),
+            &[("x-uuid", ALICE)],
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["rows"][0]["tokens"], 11.0);
+    assert_eq!(saved["descriptor"]["meta"]["period_start"], "2026-10-20");
+    assert_eq!(saved["descriptor"]["meta"]["period_end"], "2026-10-20");
+    assert_eq!(saved["descriptor"]["meta"]["freshness_mode"], "snapshot");
+    assert!(meta["open_in_reports_url"]
+        .as_str()
+        .unwrap()
+        .contains("f.day.from=2026-10-20"));
+    let (status, _, _) = t
+        .call(
+            "POST",
+            &format!("{base}?f.unknown.from=2026-10-20"),
+            &[("x-uuid", ALICE)],
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
