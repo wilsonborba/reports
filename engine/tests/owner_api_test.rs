@@ -90,6 +90,14 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     assert_eq!(st1, StatusCode::CREATED);
     let item_id = created1["item"]["id"].as_str().unwrap().to_string();
     assert_eq!(created1["item"]["audience"], "personal");
+    assert_eq!(created1["item"]["owner_id"], USER_1);
+    let (read_status, restored) = call_with_headers(
+        &t, "GET", &format!("/me/items/{item_id}"), Some(USER_1), &[], None,
+    ).await;
+    assert_eq!(read_status, StatusCode::OK);
+    // Notes verifies this authoritative field before recovering a recorded receipt.
+    assert_eq!(restored["item"]["owner_id"], USER_1);
+    assert_eq!(restored["item"]["id"], item_id);
     let etag1 = created1["item"]["etag"].as_str().unwrap().to_string();
     let slug = created1["item"]["report_slug"].as_str().unwrap();
     let (status, preview) = call_with_headers(
