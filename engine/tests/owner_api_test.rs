@@ -606,3 +606,105 @@ async fn visual_write_failure_is_retryable_without_duplicate_or_partial_data_and
         1
     );
 }
+
+#[tokio::test]
+async fn owner_source_order_preserves_equal_categories_reopen_sort_filter_page_and_access() {
+    use reports::dal::{calculations, catalog};
+    use reports::domain::datasets::spec::{FilterSpec, SortSpec};
+    let t = TestApp::new().await;
+    t.seed_cortex().await;
+    seed_owner_chart_template(&t).await;
+    let labels = [
+        "Z", "A", "Z", "M", "A", "Q", "Z", "B", "R", "A", "C", "Z", "A", "N",
+    ];
+    let rows: Vec<Value> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, x)| json!({"x":x,"y":i+1}))
+        .collect();
+    let (status,created)=call_with_headers(&t,"POST","/me/projects/cortex/items",Some(USER_1),&[],
+        Some(json!({"template_id":"bar-v1","template_version":1,"mapping":{"category":"x","value":"y"},"rows":rows}))).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let slug = created["item"]["report_slug"].as_str().unwrap();
+    let path = format!("/projects/cortex/reports/{slug}/datasets/primary");
+    let (_, preview) = call_with_headers(&t, "GET", &path, Some(USER_1), &[], None).await;
+    assert_eq!(preview["rows"], json!(rows));
+    let record = catalog::get_dataset(&t.state.stores.db, "cortex", slug, "primary")
+        .await
+        .unwrap()
+        .unwrap();
+    t.state
+        .datasets
+        .records_changed("cortex", record.spec.source.as_deref().unwrap())
+        .await;
+    let (_, reopened) = call_with_headers(&t, "GET", &path, Some(USER_1), &[], None).await;
+    assert_eq!(reopened["rows"], json!(rows));
+    let (_, page) = call_with_headers(
+        &t,
+        "GET",
+        &format!("{path}?offset=3&limit=4"),
+        Some(USER_1),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(page["rows"], json!(&rows[3..7]));
+    let mut calc = calculations::get(
+        &t.state.stores.db,
+        "cortex",
+        &record.calculation_id,
+        record.calculation_version,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    calc.version += 1;
+    calc.status = "draft".into();
+    calc.definition.sort = vec![SortSpec {
+        field: "x".into(),
+        desc: false,
+    }];
+    calc.definition.filters = vec![FilterSpec {
+        field: "x".into(),
+        label: Default::default(),
+        filter_type: "category".into(),
+        scope: None,
+    }];
+    calculations::save_draft(&t.state.stores.db, &calc)
+        .await
+        .unwrap();
+    calculations::publish(&t.state.stores.db, &calc)
+        .await
+        .unwrap();
+    let mut sorted_record = record;
+    sorted_record.calculation_version = calc.version;
+    sorted_record.spec = calc.definition;
+    catalog::upsert_dataset(&t.state.stores.db, &sorted_record)
+        .await
+        .unwrap();
+    let (_, filtered) = call_with_headers(
+        &t,
+        "GET",
+        &format!("{path}?f.x=Z&offset=1&limit=2"),
+        Some(USER_1),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(filtered["rows"], json!([rows[2], rows[6]]));
+    let mut expected = rows.clone();
+    expected.sort_by(|a, b| a["x"].as_str().unwrap().cmp(b["x"].as_str().unwrap()));
+    let (_, sorted) = call_with_headers(
+        &t,
+        "GET",
+        &format!("{path}?offset=2&limit=3"),
+        Some(USER_1),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(sorted["rows"], json!(&expected[2..5]));
+    let (status, foreign) = call_with_headers(&t, "GET", &path, Some(USER_2), &[], None).await;
+    assert!(!status.is_success());
+    assert!(foreign.get("rows").is_none());
+}
