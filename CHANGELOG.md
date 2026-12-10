@@ -2,6 +2,10 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.3.2] - 2026-12-10
+
+- Card snapshot capture honors the source's declared filters. Date-filtered snapshots preserve the selected period in existing metadata, so reopening the captured content agrees with the preview (Annotations #80).
+
 ## [3.3.1] - 2026-12-09
 
 ### 🐛 Bug Fixes
