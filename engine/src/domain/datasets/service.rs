@@ -427,10 +427,12 @@ impl DatasetService {
                 return Ok((entry.rows.clone(), entry.watermark.clone()));
             }
         }
-        let records = self
+        let mut records = self
             .stores
             .docs
             .load_records(project, schema, self.max_scan_rows)
+            .await?;
+        crate::domain::owner::order_owner_row_records(&self.stores, project, schema, &mut records)
             .await?;
         let watermark = Watermark {
             records: records.len(),
@@ -881,8 +883,20 @@ impl DatasetService {
         } else {
             ""
         };
+        // Pre-upgrade cached owner rows may contain Couch record-ID order.
+        let format = if record
+            .spec
+            .source
+            .as_deref()
+            .and_then(crate::domain::owner::owner_row_source)
+            .is_some()
+        {
+            "v3-owner-order1"
+        } else {
+            "v3"
+        };
         format!(
-            "result:v3:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+            "result:{format}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
             record.project,
             record.report_slug,
             record.dataset_id,
