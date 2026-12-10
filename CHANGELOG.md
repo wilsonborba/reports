@@ -2,6 +2,10 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.3.5] - 2026-12-10
+
+- Owner chart rows retain their original table order, including equal categories, before the existing filter/sort/pagination pipeline. The fix uses existing source ordinals only for row schemas linked to owner-chart-v1 metadata. Cached pre-upgrade owner results are not reused. No document fields or schema versions change.
+
 ## [3.3.4] - 2026-12-10
 
 - Existing charts with a known published stored template display it even when an older server never wrote their visual binding. A same-key creation retry repairs its original item.
