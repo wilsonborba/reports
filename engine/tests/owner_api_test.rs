@@ -2,7 +2,7 @@ mod common;
 
 use axum::http::StatusCode;
 use common::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 async fn call_with_headers(
     t: &TestApp,
@@ -10,8 +10,13 @@ async fn call_with_headers(
     uri: &str,
     user: Option<&str>,
     headers: &[(&str, &str)],
-    body: Option<Value>,
+    mut body: Option<Value>,
 ) -> (StatusCode, Value) {
+    if method == "POST" && uri.starts_with("/me/projects/") && uri.ends_with("/items") {
+        if let Some(object) = body.as_mut().and_then(Value::as_object_mut) {
+            object.entry("source_app").or_insert(json!("reports"));
+        }
+    }
     let mut hdrs: Vec<(&str, &str)> = headers.to_vec();
     if let Some(u) = user {
         hdrs.push(("x-uuid", u));
@@ -413,10 +418,12 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
 
     let (st, embed1_desc) = call_with_headers(&t, "GET", &embed1, Some(USER_2), &[], None).await;
     assert_eq!(st, StatusCode::OK);
-    assert!(embed1_desc["embed_url"]
-        .as_str()
-        .unwrap()
-        .contains(&report1));
+    assert!(
+        embed1_desc["embed_url"]
+            .as_str()
+            .unwrap()
+            .contains(&report1)
+    );
 
     // User B still cannot read item 2 through owner API, report view, dataset page, or embed.
     let (st, _) = call_with_headers(
@@ -707,4 +714,95 @@ async fn owner_source_order_preserves_equal_categories_reopen_sort_filter_page_a
     let (status, foreign) = call_with_headers(&t, "GET", &path, Some(USER_2), &[], None).await;
     assert!(!status.is_success());
     assert!(foreign.get("rows").is_none());
+}
+
+#[tokio::test]
+async fn annotations_destination_blocks_direct_bypass_and_legacy_edits_but_preserves_reads() {
+    let t = TestApp::new().await;
+    t.seed_cortex().await;
+    seed_owner_chart_template(&t).await;
+    let (status, value) = t
+        .service(
+            "PUT",
+            "/projects/annotations/admin/project",
+            json!({"name":{"en":"Annotations"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let input = json!({"source_app":"annotations","template_id":"bar-v1","template_version":1,"mapping":{"category":"x","value":"y"},"rows":[{"x":"A","y":10}]});
+    let (status, _) = call_with_headers(
+        &t,
+        "POST",
+        "/me/projects/cortex/items",
+        Some(USER_1),
+        &[],
+        Some(input.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, first) = call_with_headers(
+        &t,
+        "POST",
+        "/me/projects/annotations/items",
+        Some(USER_1),
+        &[("idempotency-key", "annotation-intent")],
+        Some(input.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    let (status, replay) = call_with_headers(
+        &t,
+        "POST",
+        "/me/projects/annotations/items",
+        Some(USER_1),
+        &[("idempotency-key", "annotation-intent")],
+        Some(input.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["item"]["id"], replay["item"]["id"]);
+    let (status, _) = call_with_headers(
+        &t,
+        "GET",
+        &format!("/me/items/{}", first["item"]["id"].as_str().unwrap()),
+        Some(USER_2),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, legacy) = call_with_headers(
+        &t,
+        "POST",
+        "/me/projects/cortex/items",
+        Some(USER_1),
+        &[("x-access-level", "1")],
+        Some(input),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{legacy}");
+    let uri = format!("/me/items/{}", legacy["item"]["id"].as_str().unwrap());
+    let (status, _) = call_with_headers(
+        &t,
+        "PATCH",
+        &uri,
+        Some(USER_1),
+        &[],
+        Some(json!({"audience":"public"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call_with_headers(
+        &t,
+        "PUT",
+        &format!("{uri}/dataset"),
+        Some(USER_1),
+        &[("if-match", legacy["item"]["etag"].as_str().unwrap())],
+        Some(json!({"rows":[{"x":"A","y":99}]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, read) = call_with_headers(&t, "GET", &uri, Some(USER_1), &[], None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(read["rows"][0]["y"], 10);
 }
