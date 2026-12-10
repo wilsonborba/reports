@@ -93,6 +93,8 @@ async fn viewer_aware_search_embeds_placeholders_and_immutable_snapshots() {
     let user_a = "11111111-1111-4111-8111-111111111111";
     let user_b = "22222222-2222-4222-8222-222222222222";
 
+    seed_owner_chart_template(&t).await;
+
     // Create a Personal chart owned by User A.
     let (st, created, _) = t
         .call(

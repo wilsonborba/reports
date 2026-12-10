@@ -341,3 +341,27 @@ pub fn domain_projects() -> Vec<DomainProject> {
         },
     ]
 }
+
+pub async fn seed_owner_chart_template(t: &TestApp) {
+    let template = json!({
+        "template_id":"bar-v1","version":1,"kind":"chart","visual":"bar",
+        "title":{"en":"Bar"},
+        "slots":[
+            {"slot_name":"category","role":"dimension","is_required":true,"min_count":1,"max_count":1,"accepted_types":["string"]},
+            {"slot_name":"value","role":"measure","is_required":true,"min_count":1,"max_count":1,"accepted_types":["float"]}
+        ],
+        "options":[{"option_name":"legend","value_type":"bool","default_value":"true","allowed_values":[]}]
+    });
+    let (status, body) = t
+        .service("POST", "/projects/cortex/admin/templates", template)
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = t
+        .service(
+            "POST",
+            "/projects/cortex/admin/templates/bar-v1/versions/1/publish",
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

@@ -7,6 +7,7 @@ use crate::core::error::ReportError;
 use crate::dal::calculations::{self, CalculationVersion, InputRef};
 use crate::dal::catalog::{self, DatasetRecord, ReportMetadata, ReportRecord};
 use crate::dal::documents::RecordDoc;
+use crate::dal::templates::{self, CardVisualBinding};
 use crate::dal::Stores;
 use crate::domain::auth::{Audience, ControlAuthority, ViewerScope};
 use crate::domain::datasets::service::DatasetService;
@@ -131,6 +132,90 @@ fn validate_mapping_and_rows(
         }
     }
     Ok(())
+}
+
+/// The owner API's persisted mapping stays slot -> field. Project it onto
+/// the existing normalized visual binding only after validating the published
+/// template and the inferred owner-dataset fields, before any document writes.
+async fn validated_visual_binding(
+    stores: &Stores,
+    template_id: &str,
+    version: i64,
+    mapping: &Value,
+    config: &Value,
+    rows: &[Value],
+) -> Result<CardVisualBinding, ReportError> {
+    let invalid = |message: String| ReportError::BadRequest(format!("invalid_chart: {message}"));
+    let template = templates::get_version(&stores.db, template_id, version)
+        .await?
+        .filter(|template| template.status == "published" && template.kind == "chart")
+        .ok_or_else(|| invalid("Choose a published chart template.".into()))?;
+    let fields = owner_fields(mapping, rows);
+    let mut bound = std::collections::BTreeMap::new();
+    for (name, value) in mapping.as_object().into_iter().flatten() {
+        let slot = template
+            .slots
+            .iter()
+            .find(|slot| slot.slot_name == *name)
+            .ok_or_else(|| invalid(format!("Unknown slot {name}.")))?;
+        let field_name = value.as_str().unwrap_or("");
+        let field = fields
+            .iter()
+            .find(|field| field.name == field_name)
+            .ok_or_else(|| invalid(format!("Missing source field for {name}.")))?;
+        if !rows.iter().any(|row| row.get(field_name).is_some()) {
+            return Err(invalid(format!("Missing source field for {name}.")));
+        }
+        if !slot.accepted_types.is_empty() && !slot.accepted_types.contains(&field.field_type) {
+            return Err(invalid(format!(
+                "Source field has an incompatible type for {name}."
+            )));
+        }
+        bound.insert(name.clone(), vec![field_name.to_owned()]);
+    }
+    for slot in &template.slots {
+        let count = bound
+            .get(&slot.slot_name)
+            .map_or(0, |fields| fields.len() as i64);
+        if (slot.is_required && count < slot.min_count) || count > slot.max_count {
+            return Err(invalid(format!(
+                "Choose the required fields for {}.",
+                slot.slot_name
+            )));
+        }
+    }
+    let mut options = std::collections::BTreeMap::new();
+    if !config.is_null() && !config.is_object() {
+        return Err(invalid("Chart options must be an object.".into()));
+    }
+    for (name, value) in config.as_object().into_iter().flatten() {
+        let option = template
+            .options
+            .iter()
+            .find(|option| option.option_name == *name)
+            .ok_or_else(|| invalid(format!("Unknown option {name}.")))?;
+        let valid = match option.value_type.as_str() {
+            "bool" => value.is_boolean(),
+            "int" => value.as_i64().is_some(),
+            "float" => value.as_f64().is_some_and(f64::is_finite),
+            "text" | "enum" => value.is_string(),
+            _ => false,
+        };
+        let text = value
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| value.to_string());
+        if !valid || (!option.allowed_values.is_empty() && !option.allowed_values.contains(&text)) {
+            return Err(invalid(format!("Invalid option {name}.")));
+        }
+        options.insert(name.clone(), text);
+    }
+    Ok(CardVisualBinding {
+        template: template_id.to_owned(),
+        version,
+        mapping: bound,
+        options,
+    })
 }
 
 async fn upload_limits(stores: &Stores) -> (usize, usize) {
@@ -355,6 +440,15 @@ pub async fn create_item(
     let (max_bytes, max_records) = upload_limits(stores).await;
     validate_mapping_and_rows(&input.mapping, &input.rows, max_bytes, max_records)?;
 
+    let binding = validated_visual_binding(
+        stores,
+        &input.template_id,
+        input.template_version,
+        &input.mapping,
+        &input.config,
+        &input.rows,
+    )
+    .await?;
     let item_id = new_id();
     let report_slug = format!(
         "user-{}-{}",
@@ -419,6 +513,8 @@ pub async fn create_item(
         &input.rows,
     )
     .await?;
+
+    templates::bind_card_visual(&stores.db, project, &report_slug, &dataset_id, &binding).await?;
 
     sqlx::query(
         "INSERT INTO user_chart_items(
@@ -522,6 +618,16 @@ pub async fn replace_dataset(
     let (max_bytes, max_records) = upload_limits(stores).await;
     validate_mapping_and_rows(&mapping, &input.rows, max_bytes, max_records)?;
 
+    let binding = validated_visual_binding(
+        stores,
+        &detail.item.template_id,
+        detail.item.template_version,
+        &mapping,
+        &config,
+        &input.rows,
+    )
+    .await?;
+
     let new_doc_key = format!("owner-item:{item_id}:{}", new_id());
     let new_etag = format!("\"{}\"", new_id());
     let ts = now_secs();
@@ -568,6 +674,14 @@ pub async fn replace_dataset(
     )
     .await?;
 
+    templates::bind_card_visual(
+        &stores.db,
+        &detail.item.project,
+        &detail.item.report_slug,
+        &detail.item.dataset_id,
+        &binding,
+    )
+    .await?;
     datasets
         .invalidate_visibility_change(&detail.item.project, &detail.item.report_slug)
         .await;
@@ -602,6 +716,15 @@ pub async fn patch_item(
         let config = input.config.unwrap_or(detail.config);
         let (max_bytes, max_records) = upload_limits(stores).await;
         validate_mapping_and_rows(&mapping, &detail.rows, max_bytes, max_records)?;
+        let binding = validated_visual_binding(
+            stores,
+            &detail.item.template_id,
+            detail.item.template_version,
+            &mapping,
+            &config,
+            &detail.rows,
+        )
+        .await?;
         let new_doc_key = format!("owner-item:{item_id}:{}", new_id());
         let rec = RecordDoc::new(
             &detail.item.project,
@@ -623,6 +746,28 @@ pub async fn patch_item(
             .bind(item_id)
             .execute(&stores.db.pool)
             .await?;
+        publish_owner_dataset(
+            stores,
+            &detail.item.project,
+            item_id,
+            &detail.item.report_slug,
+            &detail.item.dataset_id,
+            &detail.item.report_slug,
+            &detail.item.source_app,
+            caller,
+            new_audience,
+            &mapping,
+            &detail.rows,
+        )
+        .await?;
+        templates::bind_card_visual(
+            &stores.db,
+            &detail.item.project,
+            &detail.item.report_slug,
+            &detail.item.dataset_id,
+            &binding,
+        )
+        .await?;
     }
 
     sqlx::query(
