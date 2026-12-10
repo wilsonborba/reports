@@ -389,6 +389,57 @@ async fn stage_owner_dataset(
     Ok(dataset_rec)
 }
 
+/// The existing generated row namespace records the source-array ordinal in
+/// its idempotency key. No payload fields or document versions are added.
+pub fn owner_row_source(schema: &str) -> Option<(&str, u64)> {
+    let (id, version) = schema.strip_prefix("owner-rows-")?.rsplit_once("-v")?;
+    uuid::Uuid::parse_str(id).ok()?;
+    let version = version.parse::<u64>().ok().filter(|version| *version > 0)?;
+    Some((id, version))
+}
+
+pub async fn order_owner_row_records(
+    stores: &Stores,
+    project: &str,
+    schema: &str,
+    records: &mut [RecordDoc],
+) -> Result<(), ReportError> {
+    let Some((id, version)) = owner_row_source(schema) else {
+        return Ok(());
+    };
+    let doc: Option<String> = sqlx::query_scalar(
+        "SELECT couch_doc_id FROM user_chart_items WHERE id=$1 AND project_slug=$2",
+    )
+    .bind(id)
+    .bind(project)
+    .fetch_optional(&stores.db.pool)
+    .await?;
+    if !doc.is_some_and(|doc| doc.starts_with(&format!("rec:{project}:owner-chart-v1:"))) {
+        return Ok(());
+    }
+    let prefix = format!("owner-row:{id}:v{version}:");
+    let mut ordinals = std::collections::HashMap::new();
+    let mut seen = BTreeSet::new();
+    for record in records.iter() {
+        let ordinal = record
+            .idempotency_key
+            .strip_prefix(&prefix)
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|ordinal| *ordinal < records.len())
+            .ok_or_else(|| {
+                ReportError::Unavailable("Owner table source order is unavailable".into())
+            })?;
+        if !seen.insert(ordinal) {
+            return Err(ReportError::Unavailable(
+                "Owner table source order is unavailable".into(),
+            ));
+        }
+        ordinals.insert(record.id.clone(), ordinal);
+    }
+    records.sort_by_key(|record| ordinals[&record.id]);
+    Ok(())
+}
+
 /// Pure read fallback for pre-upgrade charts. The dataset service calls this
 /// only after dataset access succeeds. Missing/invalid old template metadata
 /// keeps its legacy automatic chart; a known published contract is honored.
