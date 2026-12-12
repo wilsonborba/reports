@@ -95,16 +95,39 @@ pub trait DocumentStore: Send + Sync {
         schema_name: &str,
         max: usize,
     ) -> Result<Vec<RecordDoc>, ReportError>;
+    /// Reads exactly one record in its project/schema namespace.
+    async fn get_record(
+        &self,
+        project: &str,
+        schema: &str,
+        id: &str,
+    ) -> Result<Option<RecordDoc>, ReportError> {
+        Ok(self
+            .load_records(project, schema, 5000)
+            .await?
+            .into_iter()
+            .find(|doc| doc.id == id))
+    }
     /// Stores a durable result snapshot (`type: snapshot`). The ID must be new.
     async fn put_snapshot(&self, snapshot: &Value) -> Result<(), ReportError>;
     /// Reads one stored snapshot by its `_id`.
     async fn get_snapshot(&self, id: &str) -> Result<Option<Value>, ReportError>;
     /// Stores a temporary render job (`type: render_job`) with `expires_at` epoch seconds.
     async fn put_render_job(&self, job: &Value) -> Result<(), ReportError>;
+    /// Active owned jobs, bounded by the admission limit. Uses the primary ID index.
+    async fn active_owned_render_expiries(
+        &self,
+        owner: &str,
+        now: i64,
+        limit: usize,
+    ) -> Result<Vec<i64>, ReportError>;
     /// Reads one render job by its `job_id`.
     async fn get_render_job(&self, job_id: &str) -> Result<Option<Value>, ReportError>;
     /// Deletes one render job by its `job_id`. Returns true if deleted.
     async fn delete_render_job(&self, job_id: &str) -> Result<bool, ReportError>;
+    /// Deletes only the matching immutable user ownership predicate.
+    async fn delete_owned_render_job(&self, job_id: &str, owner: &str)
+        -> Result<bool, ReportError>;
     /// Deletes all render jobs with `expires_at <= now_secs`. Returns deleted count.
     async fn cleanup_expired_render_jobs(&self, now_secs: i64) -> Result<usize, ReportError>;
     /// Snapshots of one dataset, newest first.
@@ -221,6 +244,25 @@ impl CouchDocuments {
 
 #[async_trait]
 impl DocumentStore for CouchDocuments {
+    async fn get_record(
+        &self,
+        project: &str,
+        schema: &str,
+        id: &str,
+    ) -> Result<Option<RecordDoc>, ReportError> {
+        let mut docs = self
+            .find(
+                json!({"_id":id,"type":RECORD_TYPE,"project":project,"schema_name":schema}),
+                None,
+                1,
+            )
+            .await?;
+        docs.pop()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| ReportError::Unavailable("Stored record could not be read".into()))
+    }
+
     async fn insert_records(&self, records: &[RecordDoc]) -> Result<InsertOutcome, ReportError> {
         let mut outcome = InsertOutcome::default();
         for chunk in records.chunks(1000) {
@@ -308,6 +350,51 @@ impl DocumentStore for CouchDocuments {
         }
     }
 
+    async fn active_owned_render_expiries(
+        &self,
+        owner: &str,
+        now: i64,
+        limit: usize,
+    ) -> Result<Vec<i64>, ReportError> {
+        let start = serde_json::to_string(&format!("render-user:{owner}:{:020}:", now + 1))
+            .map_err(|_| ReportError::Internal("Render index key failed".into()))?;
+        let end = serde_json::to_string(&format!("render-user:{owner}:\u{ffff}"))
+            .map_err(|_| ReportError::Internal("Render index key failed".into()))?;
+        let response = self
+            .send(self.client.get(self.url("/_all_docs")).query(&[
+                ("startkey", start),
+                ("endkey", end),
+                ("include_docs", "false".into()),
+                ("limit", limit.to_string()),
+            ]))
+            .await?;
+        if !response.status().is_success() {
+            return Err(ReportError::Unavailable(format!(
+                "CouchDB render index returned {}",
+                response.status()
+            )));
+        }
+        let body: Value = response.json().await.map_err(|_| {
+            ReportError::Unavailable("CouchDB render index could not be read".into())
+        })?;
+        let prefix = format!("render-user:{owner}:");
+        body["rows"]
+            .as_array()
+            .ok_or_else(|| ReportError::Unavailable("Render admission index is invalid".into()))?
+            .iter()
+            .map(|row| {
+                row["id"]
+                    .as_str()
+                    .and_then(|id| id.strip_prefix(&prefix))
+                    .and_then(|suffix| suffix.split_once(':'))
+                    .and_then(|(expires, _)| expires.parse::<i64>().ok())
+                    .ok_or_else(|| {
+                        ReportError::Unavailable("Render admission index is invalid".into())
+                    })
+            })
+            .collect()
+    }
+
     async fn get_render_job(&self, job_id: &str) -> Result<Option<Value>, ReportError> {
         let mut docs = self
             .find(json!({ "type": "render_job", "job_id": job_id }), None, 1)
@@ -342,6 +429,58 @@ impl DocumentStore for CouchDocuments {
                 response.status()
             )))
         }
+    }
+
+    async fn delete_owned_render_job(
+        &self,
+        job_id: &str,
+        owner: &str,
+    ) -> Result<bool, ReportError> {
+        let documents = self
+            .find(
+                json!({"type":"render_job","job_id":job_id,"owner_user_uuid":owner}),
+                Some(json!(["_id", "_rev"])),
+                1,
+            )
+            .await?;
+        let Some(doc) = documents.first() else {
+            return Ok(false);
+        };
+        let id = doc["_id"]
+            .as_str()
+            .ok_or_else(|| ReportError::Unavailable("Render job ID missing".into()))?;
+        let revision = doc["_rev"]
+            .as_str()
+            .ok_or_else(|| ReportError::Unavailable("Render job revision missing".into()))?;
+        // CouchDB's revision predicate prevents a concurrent ownership change or delete.
+        let response = self
+            .send(
+                self.client
+                    .delete(self.url(&format!("/{}", urlencoding::encode(id))))
+                    .query(&[("rev", revision)]),
+            )
+            .await?;
+        if matches!(
+            response.status(),
+            StatusCode::NOT_FOUND | StatusCode::CONFLICT
+        ) {
+            return Ok(false);
+        }
+        if !response.status().is_success() {
+            return Err(ReportError::Unavailable(format!(
+                "CouchDB owned render delete returned {}",
+                response.status()
+            )));
+        }
+        let body: Value = response.json().await.map_err(|_| {
+            ReportError::Unavailable("CouchDB delete result could not be read".into())
+        })?;
+        if body["ok"] != true {
+            return Err(ReportError::Unavailable(
+                "CouchDB did not confirm owned deletion".into(),
+            ));
+        }
+        Ok(true)
     }
 
     async fn cleanup_expired_render_jobs(&self, now_secs: i64) -> Result<usize, ReportError> {
@@ -472,6 +611,22 @@ impl MemoryDocuments {
 
 #[async_trait]
 impl DocumentStore for MemoryDocuments {
+    async fn get_record(
+        &self,
+        project: &str,
+        schema: &str,
+        id: &str,
+    ) -> Result<Option<RecordDoc>, ReportError> {
+        self.ensure_online()?;
+        Ok(self
+            .docs
+            .read()
+            .unwrap()
+            .get(id)
+            .filter(|doc| doc.project == project && doc.schema_name == schema)
+            .cloned())
+    }
+
     async fn insert_records(&self, records: &[RecordDoc]) -> Result<InsertOutcome, ReportError> {
         self.ensure_online()?;
         let mut docs = self.docs.write().unwrap();
@@ -535,6 +690,30 @@ impl DocumentStore for MemoryDocuments {
         Ok(())
     }
 
+    async fn active_owned_render_expiries(
+        &self,
+        owner: &str,
+        now: i64,
+        limit: usize,
+    ) -> Result<Vec<i64>, ReportError> {
+        self.ensure_online()?;
+        Ok(self
+            .snapshots
+            .read()
+            .unwrap()
+            .iter()
+            .filter(|doc| {
+                doc["type"] == "render_job"
+                    && doc["owner_user_uuid"] == owner
+                    && doc["expires_at"]
+                        .as_i64()
+                        .is_some_and(|expiry| expiry > now)
+            })
+            .take(limit)
+            .filter_map(|doc| doc["expires_at"].as_i64())
+            .collect())
+    }
+
     async fn get_render_job(&self, job_id: &str) -> Result<Option<Value>, ReportError> {
         self.ensure_online()?;
         Ok(self
@@ -554,6 +733,22 @@ impl DocumentStore for MemoryDocuments {
         let before = items.len();
         items.retain(|s| {
             !(s["type"].as_str() == Some("render_job") && s["job_id"].as_str() == Some(job_id))
+        });
+        Ok(items.len() < before)
+    }
+
+    async fn delete_owned_render_job(
+        &self,
+        job_id: &str,
+        owner: &str,
+    ) -> Result<bool, ReportError> {
+        self.ensure_online()?;
+        let mut items = self.snapshots.write().unwrap();
+        let before = items.len();
+        items.retain(|doc| {
+            !(doc["type"] == "render_job"
+                && doc["job_id"] == job_id
+                && doc["owner_user_uuid"] == owner)
         });
         Ok(items.len() < before)
     }
