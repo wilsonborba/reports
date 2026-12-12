@@ -1,3 +1,7 @@
+# Changelog
+
+All notable changes to this project are listed here. The list comes from the commit history.
+
 ## [3.3.9] - 2026-12-12
 
 ### Features
@@ -8,63 +12,177 @@
 
 - *(render-jobs)* Classify oversized changed snapshots consistently
 
-## 3.3.8 — 2026-12-10
+### Documentation
 
-- Require ordinary personal owner-API creates and updates to use the dedicated destination regardless of caller-supplied source_app metadata. Verified administrators retain custom destination edits.
-- Preserve reads of legacy owner items, public browsing, immutable snapshots, ownership isolation and the separate service/admin ingestion paths. Existing items are not moved or rewritten.
+- *(render-jobs)* Describe scoped rendering and patch release
+- *(api)* Publish scoped render errors and field semantics
 
-## 3.3.7 — 2026-12-10
+### Maintenance
 
-- Include authoritative owner identity in the private owner-item summary so Notes can verify and recover a recorded chart save. Preserve public dataset responses and strict cross-owner access checks.
+- *(gitflow)* Back-merge v3.3.8 into development
+- *(gitflow)* Integrate reviewed user-scoped rendering (#73)
+- *(gitflow)* Promote user-scoped rendering to development
 
-## 3.3.6 — 2026-12-10
+## [3.3.8] - 2026-12-10
 
-- Require ordinary Annotations resources to use the dedicated Annotations destination, including direct owner-API creation and updates. Verified administrators retain explicit destination choice.
-- Preserve existing read/browse paths, owner isolation, idempotent creation and selected chart rendering. Legacy resources remain readable; ordinary edits cannot write back into system destinations.
+### Bug fixes
 
-# Changelog
+- Prevent personal destination override through source metadata
 
-All notable changes to this project are listed here. The list comes from the commit history.
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.7 into development
+
+### Other
+
+- Integrate Reports v3.3.8
+- Promote Reports v3.3.8
+
+## [3.3.7] - 2026-12-10
+
+### Bug fixes
+
+- Return private owner identity for Notes receipt recovery
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.6 into development
+
+### Other
+
+- Integrate Reports v3.3.7
+- Promote Reports v3.3.7
+
+## [3.3.6] - 2026-12-10
+
+### Bug fixes
+
+- Isolate ordinary Annotations resources from system destinations
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.5 into development
+
+### Other
+
+- Prepare Reports v3.3.6 app destination policy
+- Integrate Reports v3.3.6
+- Promote Reports v3.3.6
 
 ## [3.3.5] - 2026-12-10
 
-- Owner chart rows retain their original table order, including equal categories, before the existing filter/sort/pagination pipeline. The fix uses existing source ordinals only for row schemas linked to owner-chart-v1 metadata. Cached pre-upgrade owner results are not reused. No document fields or schema versions change.
+### Bug fixes
+
+- *(charts)* Retain original owner table row order
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.4 into development
+
+### Other
+
+- Integrate Preserve source table row order v3.3.5
+- Promote Preserve source table row order v3.3.5
 
 ## [3.3.4] - 2026-12-10
 
-- Existing charts with a known published stored template display it even when an older server never wrote their visual binding. A same-key creation retry repairs its original item.
-- Data replacement and settings updates commit the dataset pointer, visual binding and owner metadata together. A failed binding write retains the old data/configuration and ETag for retry. Invalid or unregistered legacy template metadata retains the prior automatic view.
+### Bug fixes
+
+- *(charts)* Recover legacy bindings and commit visual changes atomically
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.3 into development
+
+### Other
+
+- Integrate Recover legacy charts and protect failed visual updates v3.3.4
+- Promote Recover legacy charts and protect failed visual updates v3.3.4
 
 ## [3.3.3] - 2026-12-10
 
-- Owner-created charts bind the selected published template, mapped fields and options to their generated dataset. Preview, note cards and replacement data retain the chosen visualization. Settings changes refresh the binding.
-- Validate template publication, slots, source field types and options before writing chart documents. Existing note and owner-chart document schemas are unchanged (Annotations #92).
+### Bug fixes
+
+- *(charts)* Bind owner chart selections to generated datasets
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.2 into development
+
+### Other
+
+- Integrate Apply selected owner chart visualizations v3.3.3
+- Promote Apply selected owner chart visualizations v3.3.3
 
 ## [3.3.2] - 2026-12-10
 
-- Card snapshot capture honors the source's declared filters. Date-filtered snapshots preserve the selected period in existing metadata, so reopening the captured content agrees with the preview (Annotations #80).
+### Bug fixes
+
+- *(embeds)* Preserve selected filters in captured snapshots (wilsonborba/annotations#80)
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.1 into development
+
+### Other
+
+- Integrate Reports v3.3.2
+- Promote Reports v3.3.2
 
 ## [3.3.1] - 2026-12-09
 
-### 🐛 Bug Fixes
+### Bug fixes
 
-- *(ui)* Send the application as `app_id` in the session exchange, the gateway field name (#72)
+- *(ui)* Send the application as app_id in the session exchange (#72)
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.0 into development
+
+### Other
+
+- Bring the app_id fix into development (#72)
+- Release v3.3.1 into main
 
 ## [3.3.0] - 2026-12-09
 
-### 🐛 Bug Fixes
+### Bug fixes
 
-- *(api)* `GET /me` returns the user UUID as `user_uuid_id`, the name of the gateway `x-uuid` value in every Asodya app. The `user_id` field is removed (#71)
-- *(ui)* Read `user_uuid_id` from `GET /me` (#71)
+- *(api)* Return the user UUID as user_uuid_id from GET /me (#71)
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.2.2 into development
+
+### Other
+
+- Sync feature/main with v3.2.2
+- Bring the GET /me user_uuid_id fix into development (#71)
+- Release v3.3.0 into main
+
+## [3.2.2] - 2026-12-08
+
+### Features
+
+- Merge system systemd unit installer into development
+
+### Bug fixes
+
+- *(systemd)* Install reports-engine as a system unit instead of --user
+
+### Maintenance
+
+- *(gitflow)* Back-merge release 3.2.1 into development
 
 ## [3.2.1] - 2026-12-08
 
-### 🐛 Bug Fixes
+### Features
 
-- *(api)* Exclude inaccessible (`!can_view`) and empty reports from `GET /me/projects/{project}/reports`
-- *(routing)* Emit canonical `/v1/menu/{project}/{report}` links in `open_in_reports_url` and add `/v1/projects/:project/reports/:report` GoRouter redirects
-- *(snapshots)* Persist and return `visual` binding in card snapshots
-- *(ui)* Update `reports_view` to v0.3.2 (`menu` route link builder) and streamline dashboard header navigation
+- Merge fix/reports-routing-snapshots into development
+
+### Bug fixes
+
+- Filter unreadable reports in /me/reports, fix canonical menu links, preserve snapshot visuals
 
 ## [3.2.0] - 2026-12-05
 
@@ -98,6 +216,7 @@ All notable changes to this project are listed here. The list comes from the com
 - *(reports)* Add bounded Domain and Wilson aggregate readers
 - *(reports)* Add unified aggregate snapshot writer, idempotence, and scheduler
 - *(engine)* Integrate normalized Reports backend and visual catalog
+- *(engine)* Integrate Reports 3.2 backend release
 
 ### Bug fixes
 
@@ -152,6 +271,7 @@ All notable changes to this project are listed here. The list comes from the com
 
 ### Other
 
+- Back-merge v3.1.2 into development
 - Back-merge v3.1.2 into feature/main
 - Add Reports engine log stream (#37)
 - Add shared Reports frontend telemetry (#38)
