@@ -1,3 +1,13 @@
+## [3.3.9] - 2026-12-12
+
+### Features
+
+- *(render-jobs)* Bind temporary jobs to authorized user data
+
+### Bug fixes
+
+- *(render-jobs)* Classify oversized changed snapshots consistently
+
 ## 3.3.8 — 2026-12-10
 
 - Require ordinary personal owner-API creates and updates to use the dedicated destination regardless of caller-supplied source_app metadata. Verified administrators retain custom destination edits.

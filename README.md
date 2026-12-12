@@ -295,3 +295,21 @@ Geographic charts bundle simplified Natural Earth 1:110m admin-0 (174 countries)
 1:10m admin-1 (77 Thailand provinces, 27 Brazil states) boundaries via `reports_view`
 (`169,864` bytes in `lib/src/geo/natural_earth_boundaries.dart`), joined by ISO 3166-1
 and ISO 3166-2 codes. Source: Natural Earth (Public Domain).
+
+## User-scoped temporary render jobs
+
+Authenticated users can render an existing readable dataset through these session routes:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/me/render_jobs` | Capture the complete authorized dataset for a published template. |
+| GET | `/me/render_jobs/{job_id}` | Read the caller's captured job after current source checks. |
+| DELETE | `/me/render_jobs/{job_id}?confirmed=true` | Discard the caller's job after durable image storage. |
+
+The gateway prefix is `/apps/reports/v1`. Mutations require the normal session CSRF check. The create request replaces raw rows with `source: {project, report, dataset, filters?, lang?}`. Filter keys use the existing `f.<field>`, `f.<field>.from` and `f.<field>.to` grammar. Language is `en`, `pt-BR` or `th`. Template ID/version, mapping, config, width, height, scale and TTL keep their existing meanings. Owner fields, raw rows, offsets, row indices and `originating_scope` are not accepted. The server sets ownership and origin.
+
+The owner response contains the existing render-job properties plus authoritative `fields`, including labels, types, units and missing-data semantics. Consumers render these fields and captured rows together. Responses fit within 1 MiB and 1,000 rows. The server rejects a larger dataset rather than returning a partial chart. A user can hold four active jobs for at most 900 seconds each. A full quota returns `429 render_job_limit` and `Retry-After`; confirmed discard or expiry frees capacity.
+
+Jobs keep their captured rows. Reads recheck the same dataset authorization and compare complete row multisets, including duplicates, and field metadata. Material changes return `409 source_changed`; prepare a new job. Access revocation follows the existing viewer errors. Another user's job, an expired job or a legacy unowned job returns a private 404. The owner can discard a job after source access changes.
+
+Existing operator routes continue to serve legacy unowned jobs. They cannot read or discard user-owned jobs. Global expiry cleanup remains admin-only and covers both scopes. This extension needs no database migration; bounded admission uses the CouchDB primary ID index and a PostgreSQL transaction advisory lock.
