@@ -547,6 +547,8 @@ pub(crate) fn sanitize_error(err: &ReportError) -> String {
         ReportError::Unauthorized => "unauthorized".to_string(),
         ReportError::Forbidden(_) => "forbidden".to_string(),
         ReportError::Internal(_) => "internal_error".to_string(),
+        ReportError::RenderJobLimit { .. } => "render_job_limit".to_string(),
+        ReportError::RenderSourceChanged => "source_changed".to_string(),
     }
 }
 
