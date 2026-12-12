@@ -2,6 +2,188 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.3.9] - 2026-12-12
+
+### Features
+
+- *(render-jobs)* Bind temporary jobs to authorized user data
+
+### Bug fixes
+
+- *(render-jobs)* Classify oversized changed snapshots consistently
+
+### Documentation
+
+- *(render-jobs)* Describe scoped rendering and patch release
+- *(api)* Publish scoped render errors and field semantics
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.8 into development
+- *(gitflow)* Integrate reviewed user-scoped rendering (#73)
+- *(gitflow)* Promote user-scoped rendering to development
+
+## [3.3.8] - 2026-12-10
+
+### Bug fixes
+
+- Prevent personal destination override through source metadata
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.7 into development
+
+### Other
+
+- Integrate Reports v3.3.8
+- Promote Reports v3.3.8
+
+## [3.3.7] - 2026-12-10
+
+### Bug fixes
+
+- Return private owner identity for Notes receipt recovery
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.6 into development
+
+### Other
+
+- Integrate Reports v3.3.7
+- Promote Reports v3.3.7
+
+## [3.3.6] - 2026-12-10
+
+### Bug fixes
+
+- Isolate ordinary Annotations resources from system destinations
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.5 into development
+
+### Other
+
+- Prepare Reports v3.3.6 app destination policy
+- Integrate Reports v3.3.6
+- Promote Reports v3.3.6
+
+## [3.3.5] - 2026-12-10
+
+### Bug fixes
+
+- *(charts)* Retain original owner table row order
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.4 into development
+
+### Other
+
+- Integrate Preserve source table row order v3.3.5
+- Promote Preserve source table row order v3.3.5
+
+## [3.3.4] - 2026-12-10
+
+### Bug fixes
+
+- *(charts)* Recover legacy bindings and commit visual changes atomically
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.3 into development
+
+### Other
+
+- Integrate Recover legacy charts and protect failed visual updates v3.3.4
+- Promote Recover legacy charts and protect failed visual updates v3.3.4
+
+## [3.3.3] - 2026-12-10
+
+### Bug fixes
+
+- *(charts)* Bind owner chart selections to generated datasets
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.2 into development
+
+### Other
+
+- Integrate Apply selected owner chart visualizations v3.3.3
+- Promote Apply selected owner chart visualizations v3.3.3
+
+## [3.3.2] - 2026-12-10
+
+### Bug fixes
+
+- *(embeds)* Preserve selected filters in captured snapshots (wilsonborba/annotations#80)
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.1 into development
+
+### Other
+
+- Integrate Reports v3.3.2
+- Promote Reports v3.3.2
+
+## [3.3.1] - 2026-12-09
+
+### Bug fixes
+
+- *(ui)* Send the application as app_id in the session exchange (#72)
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.0 into development
+
+### Other
+
+- Bring the app_id fix into development (#72)
+- Release v3.3.1 into main
+
+## [3.3.0] - 2026-12-09
+
+### Bug fixes
+
+- *(api)* Return the user UUID as user_uuid_id from GET /me (#71)
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.2.2 into development
+
+### Other
+
+- Sync feature/main with v3.2.2
+- Bring the GET /me user_uuid_id fix into development (#71)
+- Release v3.3.0 into main
+
+## [3.2.2] - 2026-12-08
+
+### Features
+
+- Merge system systemd unit installer into development
+
+### Bug fixes
+
+- *(systemd)* Install reports-engine as a system unit instead of --user
+
+### Maintenance
+
+- *(gitflow)* Back-merge release 3.2.1 into development
+
+## [3.2.1] - 2026-12-08
+
+### Features
+
+- Merge fix/reports-routing-snapshots into development
+
+### Bug fixes
+
+- Filter unreadable reports in /me/reports, fix canonical menu links, preserve snapshot visuals
+
 ## [3.2.0] - 2026-12-05
 
 ### Features
@@ -34,6 +216,7 @@ All notable changes to this project are listed here. The list comes from the com
 - *(reports)* Add bounded Domain and Wilson aggregate readers
 - *(reports)* Add unified aggregate snapshot writer, idempotence, and scheduler
 - *(engine)* Integrate normalized Reports backend and visual catalog
+- *(engine)* Integrate Reports 3.2 backend release
 
 ### Bug fixes
 
@@ -88,6 +271,7 @@ All notable changes to this project are listed here. The list comes from the com
 
 ### Other
 
+- Back-merge v3.1.2 into development
 - Back-merge v3.1.2 into feature/main
 - Add Reports engine log stream (#37)
 - Add shared Reports frontend telemetry (#38)

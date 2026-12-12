@@ -82,6 +82,22 @@ class _ReportsAppState extends State<ReportsApp> {
         // The root and /v1 open the public site.
         GoRoute(path: '/', redirect: (context, state) => AppRoutes.home),
         GoRoute(path: '/v1', redirect: (context, state) => AppRoutes.home),
+        // Legacy /projects/:project/reports/:report links redirect to /v1/menu/...
+        GoRoute(
+          path: '/v1/projects/:project/reports/:report',
+          redirect: (context, state) => AppRoutes.report(
+            state.pathParameters['project']!,
+            state.pathParameters['report']!,
+          ),
+        ),
+        GoRoute(
+          path: '/v1/projects/:project/reports/:report/datasets/:dataset',
+          redirect: (context, state) => AppRoutes.dataset(
+            state.pathParameters['project']!,
+            state.pathParameters['report']!,
+            state.pathParameters['dataset']!,
+          ),
+        ),
         // Compact, public item view: no app shell or full-report navigation.
         GoRoute(
           path: '/v1/embed/:project/:report/:dataset',

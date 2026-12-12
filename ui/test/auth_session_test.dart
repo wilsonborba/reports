@@ -218,7 +218,7 @@ void main() {
       expect(exchanges.single.method, 'POST');
       expect(jsonDecode(exchanges.single.body), {
         'auth_exchange_token': 'one-time-1',
-        'app': 'reports',
+        'app_id': 'reports',
       });
       expect(SessionStore.instance.hasSession, isTrue);
       expect(_location(tester), '/v1/menu/cortex');
