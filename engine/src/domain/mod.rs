@@ -14,6 +14,7 @@ pub mod reports;
 pub mod stats;
 pub mod themes;
 pub mod unicode_casefold;
+pub mod user_render_jobs;
 
 pub use auth::{Viewer, ViewerScope, Visibility};
 pub use guardrail::{ValidationError, ValidationViolationType};
