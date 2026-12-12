@@ -475,6 +475,7 @@ async fn row_and_byte_bounds_reject_truncation_without_partial_jobs() {
     assert_eq!(status, StatusCode::CREATED, "{job}");
     assert_eq!(job["rows"].as_array().unwrap().len(), 1);
     let t = setup().await;
+    let (_, prior) = create(&t, ALICE).await;
     for first in (0..600).step_by(100) {
         let records = (first..first + 100)
             .map(|i| {
@@ -490,12 +491,66 @@ async fn row_and_byte_bounds_reject_truncation_without_partial_jobs() {
             .collect::<Vec<_>>();
         assert_eq!(t.ingest(json!(records)).await.0, StatusCode::CREATED);
     }
+    let old_path = format!("/me/render_jobs/{}", prior["job_id"].as_str().unwrap());
+    let (status, error) = t.get(&old_path, &[("x-uuid", ALICE)]).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert_eq!(error["code"], "source_changed");
+    assert_eq!(
+        t.call(
+            "DELETE",
+            &format!("{old_path}?confirmed=true"),
+            &[("x-uuid", ALICE)],
+            None
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
     let (status, error) = create(&t, ALICE).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
     assert!(error["error"].as_str().unwrap().contains("bytes"));
     assert!(t
         .docs
         .active_owned_render_expiries(ALICE, chrono::Utc::now().timestamp(), 4)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn unpublished_templates_and_invalid_bindings_never_create_a_job() {
+    let t = setup().await;
+    for (field, value) in [
+        ("mapping", json!({"unknown":["provider"]})),
+        ("mapping", json!({"category":["tokens"],"value":["tokens"]})),
+        ("mapping", json!({"category":["provider"]})),
+        ("config", json!({"unknown":true})),
+    ] {
+        let mut body = input();
+        body[field] = value;
+        assert_eq!(
+            t.call("POST", "/me/render_jobs", &[("x-uuid", ALICE)], Some(body))
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let (_, job) = create(&t, ALICE).await;
+    sqlx::query("UPDATE visual_template_versions SET status = 'retired' WHERE template_id = 'user-bar' AND version = 1")
+        .execute(&t.db.pool).await.unwrap();
+    assert_eq!(create(&t, BOB).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        t.get(
+            &format!("/me/render_jobs/{}", job["job_id"].as_str().unwrap()),
+            &[("x-uuid", ALICE)]
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert!(t
+        .docs
+        .active_owned_render_expiries(BOB, chrono::Utc::now().timestamp(), 4)
         .await
         .unwrap()
         .is_empty());
