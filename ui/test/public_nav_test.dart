@@ -91,14 +91,25 @@ void main() {
     expect(ReportPalette.controlRadius, 2);
   });
 
-  testWidgets('the report area keeps the same header: tabs, no session buttons', (tester) async {
+  testWidgets('the dashboard omits navigation tags on desktop and mobile', (tester) async {
     await _open(tester, '/v1/menu/cortex');
     for (final id in ['overview', 'projects', 'reports', 'science', 'architecture', 'contact']) {
-      expect(find.byKey(Key('nav_tab_$id')), findsOneWidget, reason: id);
+      expect(find.byKey(Key('nav_tab_$id')), findsNothing, reason: '$id must not appear in dashboard');
     }
     expect(find.byKey(const Key('top_bar_sign_in')), findsNothing);
     expect(find.byKey(const Key('top_bar_log_out')), findsNothing, reason: 'log out lives in the sidebar');
-    // Narrow screen in the report area: the menu button with the same links.
+    expect(find.byKey(const Key('top_bar_menu')), findsNothing, reason: 'menu button must not appear in dashboard');
+  });
+
+  testWidgets('the dashboard omits the menu button on mobile', (tester) async {
+    await _open(tester, '/v1/menu/cortex', size: const Size(390, 844));
+    for (final id in ['overview', 'projects', 'reports', 'science', 'architecture', 'contact']) {
+      expect(find.byKey(Key('nav_tab_$id')), findsNothing);
+    }
+    expect(find.byKey(const Key('top_bar_menu')), findsNothing);
+  });
+
+  testWidgets('the landing menu hub shows the menu button on mobile', (tester) async {
     await _open(tester, '/v1/menu', size: const Size(390, 844));
     expect(find.byKey(const Key('nav_tab_reports')), findsNothing);
     await tester.tap(find.byKey(const Key('top_bar_menu')));
