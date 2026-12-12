@@ -125,8 +125,11 @@ pub async fn cleanup(
 
 #[utoipa::path(post, path = "/me/render_jobs", request_body = crate::domain::user_render_jobs::CreateUserRenderJobInput,
     responses((status=201, description="Owner-scoped render job", body=crate::domain::user_render_jobs::UserRenderJobResponse),
+    (status=400, description="Invalid template, source, filter, binding or size"),
     (status=401, description="User session required"),(status=403, description="Source access denied"),
-    (status=429, description="Four active jobs; Retry-After gives earliest expiry")), tag="RenderJobs")]
+    (status=404, description="Source is missing or hidden"),(status=422, description="Invalid or unknown request field"),
+    (status=429, description="Four active jobs; Retry-After gives earliest expiry"),
+    (status=503, description="Storage unavailable")), tag="RenderJobs")]
 pub async fn create_owned(
     State(state): State<Arc<AppState>>,
     Caller(scope): Caller,
@@ -139,7 +142,10 @@ pub async fn create_owned(
     Ok(response)
 }
 #[utoipa::path(get, path="/me/render_jobs/{job_id}", responses((status=200, description="Owned job after source access check", body=crate::domain::user_render_jobs::UserRenderJobResponse),
-    (status=401, description="User session required"),(status=404, description="Missing, expired or not owned")), tag="RenderJobs")]
+    (status=400, description="Published template is unavailable"),(status=401, description="User session required"),
+    (status=403, description="Source access revoked"),(status=404, description="Missing, hidden, expired or not owned"),
+    (status=409, description="source_changed: prepare a new authorized snapshot"),
+    (status=503, description="Storage unavailable")), tag="RenderJobs")]
 pub async fn get_owned(
     State(state): State<Arc<AppState>>,
     Caller(scope): Caller,
@@ -151,7 +157,7 @@ pub async fn get_owned(
 }
 #[utoipa::path(delete, path="/me/render_jobs/{job_id}", params(("confirmed"=bool,Query,description="Durable save confirmed")),
     responses((status=200, description="Owned job discarded", body=render_jobs::DeleteRenderJobOutcome),
-    (status=401, description="User session required"),(status=404, description="Missing, expired or not owned"),(status=409, description="Save confirmation required")), tag="RenderJobs")]
+    (status=401, description="User session required"),(status=404, description="Missing, expired or not owned"),(status=409, description="Save confirmation required"),(status=503, description="Storage unavailable")), tag="RenderJobs")]
 pub async fn delete_owned(
     State(state): State<Arc<AppState>>,
     Caller(scope): Caller,
