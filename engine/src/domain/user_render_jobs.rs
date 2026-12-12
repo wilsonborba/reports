@@ -336,9 +336,12 @@ pub async fn get(
         .map(serde_json::to_value)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| ReportError::Internal("Source rows could not be encoded".into()))?;
-    if current.total_rows != rows.len()
-        || snapshot_digest(&rows, &current.descriptor.fields)? != snapshot
-    {
+    let current_digest =
+        snapshot_digest(&rows, &current.descriptor.fields).map_err(|error| match error {
+            ReportError::BadRequest(_) => ReportError::RenderSourceChanged,
+            other => other,
+        })?;
+    if current.total_rows != rows.len() || current_digest != snapshot {
         return Err(ReportError::RenderSourceChanged);
     }
     template(stores, &job.template_id, job.template_version).await?;
