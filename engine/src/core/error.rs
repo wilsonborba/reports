@@ -30,6 +30,11 @@ pub enum ReportError {
         violations: Vec<ValidationError>,
     },
 
+    #[error("Four temporary render jobs are active. Discard one or retry after {retry_after_secs} seconds.")]
+    RenderJobLimit { retry_after_secs: u64 },
+    #[error("The authorized source changed. Prepare a new render job.")]
+    RenderSourceChanged,
+
     #[error("Conflict: {0}")]
     Conflict(String),
 
@@ -59,7 +64,8 @@ impl ReportError {
             ReportError::NotFound(_) => StatusCode::NOT_FOUND,
             ReportError::BadRequest(_) => StatusCode::BAD_REQUEST,
             ReportError::Validation { .. } => StatusCode::UNPROCESSABLE_ENTITY,
-            ReportError::Conflict(_) => StatusCode::CONFLICT,
+            ReportError::Conflict(_) | ReportError::RenderSourceChanged => StatusCode::CONFLICT,
+            ReportError::RenderJobLimit { .. } => StatusCode::TOO_MANY_REQUESTS,
             ReportError::Unauthorized => StatusCode::UNAUTHORIZED,
             ReportError::Forbidden(_) => StatusCode::FORBIDDEN,
         }
@@ -74,6 +80,8 @@ impl ReportError {
             ReportError::BadRequest(_) => "bad_request",
             ReportError::Validation { .. } => "validation_failed",
             ReportError::Conflict(_) => "conflict",
+            ReportError::RenderSourceChanged => "source_changed",
+            ReportError::RenderJobLimit { .. } => "render_job_limit",
             ReportError::Unauthorized => "session_required",
             ReportError::Forbidden(_) => "access_denied",
             ReportError::Internal(_) => "internal_error",
@@ -116,6 +124,21 @@ impl IntoResponse for ReportError {
         if let ReportError::Validation { violations, .. } = &self {
             body["violations"] = json!(violations);
         }
-        (status, Json(body)).into_response()
+        if let ReportError::RenderJobLimit { retry_after_secs } = &self {
+            body["retry_after_seconds"] = json!(retry_after_secs);
+        }
+        let mut response = (status, Json(body)).into_response();
+        response.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("private, no-store"),
+        );
+        if let ReportError::RenderJobLimit { retry_after_secs } = self {
+            if let Ok(value) = retry_after_secs.to_string().parse() {
+                response
+                    .headers_mut()
+                    .insert(axum::http::header::RETRY_AFTER, value);
+            }
+        }
+        response
     }
 }

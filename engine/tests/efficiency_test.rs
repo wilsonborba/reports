@@ -42,11 +42,24 @@ impl DocumentStore for CountingDocs {
     async fn put_render_job(&self, job: &Value) -> Result<(), ReportError> {
         self.inner.put_render_job(job).await
     }
+    async fn active_owned_render_expiries(
+        &self,
+        owner: &str,
+        now: i64,
+        limit: usize,
+    ) -> Result<Vec<i64>, ReportError> {
+        self.inner
+            .active_owned_render_expiries(owner, now, limit)
+            .await
+    }
     async fn get_render_job(&self, job_id: &str) -> Result<Option<Value>, ReportError> {
         self.inner.get_render_job(job_id).await
     }
     async fn delete_render_job(&self, job_id: &str) -> Result<bool, ReportError> {
         self.inner.delete_render_job(job_id).await
+    }
+    async fn delete_owned_render_job(&self, id: &str, owner: &str) -> Result<bool, ReportError> {
+        self.inner.delete_owned_render_job(id, owner).await
     }
     async fn cleanup_expired_render_jobs(&self, now_secs: i64) -> Result<usize, ReportError> {
         self.inner.cleanup_expired_render_jobs(now_secs).await
