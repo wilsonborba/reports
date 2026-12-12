@@ -21,8 +21,10 @@ pub struct RenderJobSource {
     pub project: String,
     pub report: String,
     pub dataset: String,
+    /// Complete existing f.<field>, f.<field>.from and f.<field>.to query keys.
     #[serde(default)]
     pub filters: BTreeMap<String, String>,
+    /// en, pt-BR or th; English when omitted.
     pub lang: Option<String>,
 }
 
@@ -38,6 +40,7 @@ pub struct CreateUserRenderJobInput {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub scale: Option<u8>,
+    /// User jobs expire within 1 to 900 seconds.
     pub ttl_seconds: Option<i64>,
 }
 
@@ -45,6 +48,7 @@ pub struct CreateUserRenderJobInput {
 pub struct UserRenderJobResponse {
     #[serde(flatten)]
     pub job: RenderJob,
+    /// Authoritative captured field labels, types, units and missing-data semantics.
     pub fields: Vec<FieldInfo>,
 }
 
