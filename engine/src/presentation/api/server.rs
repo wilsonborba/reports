@@ -284,6 +284,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .nest("/admin/projects/:project", admin_routes(true))
         .route("/admin/fixtures/:manifest", axum::routing::delete(admin::delete_fixture))
         .route("/admin/operations", get(admin::operations))
+        .route("/me/render_jobs", post(super::render_jobs::create_owned))
+        .route("/me/render_jobs/:job_id", get(super::render_jobs::get_owned).delete(super::render_jobs::delete_owned))
         .route("/render_jobs", post(super::render_jobs::create))
         .route("/render_jobs/cleanup", post(super::render_jobs::cleanup))
         .route(

@@ -573,7 +573,7 @@ pub async fn create_item(
     header_idemp: Option<&str>,
 ) -> Result<(OwnerItemDetail, bool), ReportError> {
     let owner_id = require_owner_user(scope)?;
-    let source_app = input
+    let _source_app = input
         .source_app
         .as_deref()
         .map(str::trim)
