@@ -68,7 +68,7 @@ pub struct DeleteRenderJobOutcome {
     pub job_id: String,
 }
 
-pub async fn create_job(
+pub(crate) async fn validated_job(
     stores: &Stores,
     input: CreateRenderJobInput,
 ) -> Result<RenderJob, ReportError> {
@@ -173,9 +173,17 @@ pub async fn create_job(
         expires_at: now + ttl,
     };
 
+    Ok(job)
+}
+
+pub async fn create_job(
+    stores: &Stores,
+    input: CreateRenderJobInput,
+) -> Result<RenderJob, ReportError> {
+    let job = validated_job(stores, input).await?;
     let mut doc = serde_json::to_value(&job)
         .map_err(|e| ReportError::Internal(format!("serialize render_job: {e}")))?;
-    doc["_id"] = json!(format!("render-job:{job_id}"));
+    doc["_id"] = json!(format!("render-job:{}", job.job_id));
     doc["type"] = json!("render_job");
     stores.docs.put_render_job(&doc).await?;
     Ok(job)
@@ -186,6 +194,9 @@ pub async fn get_job(stores: &Stores, job_id: &str) -> Result<RenderJob, ReportE
     let Some(doc) = stores.docs.get_render_job(job_id).await? else {
         return Err(ReportError::not_found(format!("render_job '{job_id}'")));
     };
+    if doc.get("owner_user_uuid").is_some() {
+        return Err(ReportError::not_found("render job"));
+    }
     let job: RenderJob = serde_json::from_value(doc)
         .map_err(|e| ReportError::Internal(format!("deserialize render_job: {e}")))?;
     if job.expires_at <= now {
@@ -204,6 +215,14 @@ pub async fn delete_job(
         return Err(ReportError::Conflict(
             "save_confirmation_required: pass confirmed=true after durable FSM save".into(),
         ));
+    }
+    if stores
+        .docs
+        .get_render_job(job_id)
+        .await?
+        .is_some_and(|doc| doc.get("owner_user_uuid").is_some())
+    {
+        return Err(ReportError::not_found("render job"));
     }
     let deleted = stores.docs.delete_render_job(job_id).await?;
     if !deleted {

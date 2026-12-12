@@ -7,6 +7,7 @@ use crate::core::error::ReportError;
 use crate::dal::calculations::{self, CalculationVersion, InputRef};
 use crate::dal::catalog::{self, DatasetRecord, ReportMetadata, ReportRecord};
 use crate::dal::documents::RecordDoc;
+use crate::dal::templates::{self, CardVisualBinding};
 use crate::dal::Stores;
 use crate::domain::auth::{Audience, ControlAuthority, ViewerScope};
 use crate::domain::datasets::service::DatasetService;
@@ -18,6 +19,8 @@ pub const DEFAULT_MAX_UPLOAD_RECORDS: usize = 1000;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OwnerItemSummary {
+    /// Operational ownership, returned only by authenticated owner/admin routes.
+    pub owner_id: String,
     pub id: String,
     pub project: String,
     pub report_slug: String,
@@ -133,6 +136,90 @@ fn validate_mapping_and_rows(
     Ok(())
 }
 
+/// The owner API's persisted mapping stays slot -> field. Project it onto
+/// the existing normalized visual binding only after validating the published
+/// template and the inferred owner-dataset fields, before any document writes.
+async fn validated_visual_binding(
+    stores: &Stores,
+    template_id: &str,
+    version: i64,
+    mapping: &Value,
+    config: &Value,
+    rows: &[Value],
+) -> Result<CardVisualBinding, ReportError> {
+    let invalid = |message: String| ReportError::BadRequest(format!("invalid_chart: {message}"));
+    let template = templates::get_version(&stores.db, template_id, version)
+        .await?
+        .filter(|template| template.status == "published" && template.kind == "chart")
+        .ok_or_else(|| invalid("Choose a published chart template.".into()))?;
+    let fields = owner_fields(mapping, rows);
+    let mut bound = std::collections::BTreeMap::new();
+    for (name, value) in mapping.as_object().into_iter().flatten() {
+        let slot = template
+            .slots
+            .iter()
+            .find(|slot| slot.slot_name == *name)
+            .ok_or_else(|| invalid(format!("Unknown slot {name}.")))?;
+        let field_name = value.as_str().unwrap_or("");
+        let field = fields
+            .iter()
+            .find(|field| field.name == field_name)
+            .ok_or_else(|| invalid(format!("Missing source field for {name}.")))?;
+        if !rows.iter().any(|row| row.get(field_name).is_some()) {
+            return Err(invalid(format!("Missing source field for {name}.")));
+        }
+        if !slot.accepted_types.is_empty() && !slot.accepted_types.contains(&field.field_type) {
+            return Err(invalid(format!(
+                "Source field has an incompatible type for {name}."
+            )));
+        }
+        bound.insert(name.clone(), vec![field_name.to_owned()]);
+    }
+    for slot in &template.slots {
+        let count = bound
+            .get(&slot.slot_name)
+            .map_or(0, |fields| fields.len() as i64);
+        if (slot.is_required && count < slot.min_count) || count > slot.max_count {
+            return Err(invalid(format!(
+                "Choose the required fields for {}.",
+                slot.slot_name
+            )));
+        }
+    }
+    let mut options = std::collections::BTreeMap::new();
+    if !config.is_null() && !config.is_object() {
+        return Err(invalid("Chart options must be an object.".into()));
+    }
+    for (name, value) in config.as_object().into_iter().flatten() {
+        let option = template
+            .options
+            .iter()
+            .find(|option| option.option_name == *name)
+            .ok_or_else(|| invalid(format!("Unknown option {name}.")))?;
+        let valid = match option.value_type.as_str() {
+            "bool" => value.is_boolean(),
+            "int" => value.as_i64().is_some(),
+            "float" => value.as_f64().is_some_and(f64::is_finite),
+            "text" | "enum" => value.is_string(),
+            _ => false,
+        };
+        let text = value
+            .as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| value.to_string());
+        if !valid || (!option.allowed_values.is_empty() && !option.allowed_values.contains(&text)) {
+            return Err(invalid(format!("Invalid option {name}.")));
+        }
+        options.insert(name.clone(), text);
+    }
+    Ok(CardVisualBinding {
+        template: template_id.to_owned(),
+        version,
+        mapping: bound,
+        options,
+    })
+}
+
 async fn upload_limits(stores: &Stores) -> (usize, usize) {
     let max_bytes = sqlx::query_scalar::<_, String>(
         "SELECT property_value FROM setting_properties WHERE setting_key = 'max_upload_bytes' LIMIT 1",
@@ -169,6 +256,7 @@ fn map_summary(row: &sqlx::any::AnyRow, row_count: usize) -> Result<OwnerItemSum
     let report_slug: String = row.try_get("report_slug")?;
     let dataset_id: String = row.try_get("dataset_id")?;
     Ok(OwnerItemSummary {
+        owner_id: row.try_get("owner_id")?,
         embed_url: format!("/projects/{project}/showcase/{report_slug}/cards/{dataset_id}/embed"),
         id,
         project,
@@ -218,7 +306,7 @@ fn owner_fields(mapping: &Value, rows: &[Value]) -> Vec<FieldSpec> {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn publish_owner_dataset(
+async fn stage_owner_dataset(
     stores: &Stores,
     project: &str,
     item_id: &str,
@@ -230,7 +318,7 @@ async fn publish_owner_dataset(
     audience: Audience,
     mapping: &Value,
     rows: &[Value],
-) -> Result<(), ReportError> {
+) -> Result<DatasetRecord, ReportError> {
     let calc_id = format!("owner-calc-{item_id}");
     let prev_ver: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(version), 0) FROM calculation_versions WHERE project_slug = $1 AND calculation_id = $2",
@@ -301,7 +389,178 @@ async fn publish_owner_dataset(
         control_authority: ControlAuthority::UserOwned.as_str().to_string(),
         audience: audience.as_str().to_string(),
     };
-    catalog::upsert_dataset(&stores.db, &dataset_rec).await?;
+    Ok(dataset_rec)
+}
+
+/// The existing generated row namespace records the source-array ordinal in
+/// its idempotency key. No payload fields or document versions are added.
+pub fn owner_row_source(schema: &str) -> Option<(&str, u64)> {
+    let (id, version) = schema.strip_prefix("owner-rows-")?.rsplit_once("-v")?;
+    uuid::Uuid::parse_str(id).ok()?;
+    let version = version.parse::<u64>().ok().filter(|version| *version > 0)?;
+    Some((id, version))
+}
+
+pub async fn order_owner_row_records(
+    stores: &Stores,
+    project: &str,
+    schema: &str,
+    records: &mut [RecordDoc],
+) -> Result<(), ReportError> {
+    let Some((id, version)) = owner_row_source(schema) else {
+        return Ok(());
+    };
+    let doc: Option<String> = sqlx::query_scalar(
+        "SELECT couch_doc_id FROM user_chart_items WHERE id=$1 AND project_slug=$2",
+    )
+    .bind(id)
+    .bind(project)
+    .fetch_optional(&stores.db.pool)
+    .await?;
+    if !doc.is_some_and(|doc| doc.starts_with(&format!("rec:{project}:owner-chart-v1:"))) {
+        return Ok(());
+    }
+    let prefix = format!("owner-row:{id}:v{version}:");
+    let mut ordinals = std::collections::HashMap::new();
+    let mut seen = BTreeSet::new();
+    for record in records.iter() {
+        let ordinal = record
+            .idempotency_key
+            .strip_prefix(&prefix)
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|ordinal| *ordinal < records.len())
+            .ok_or_else(|| {
+                ReportError::Unavailable("Owner table source order is unavailable".into())
+            })?;
+        if !seen.insert(ordinal) {
+            return Err(ReportError::Unavailable(
+                "Owner table source order is unavailable".into(),
+            ));
+        }
+        ordinals.insert(record.id.clone(), ordinal);
+    }
+    records.sort_by_key(|record| ordinals[&record.id]);
+    Ok(())
+}
+
+/// Pure read fallback for pre-upgrade charts. The dataset service calls this
+/// only after dataset access succeeds. Missing/invalid old template metadata
+/// keeps its legacy automatic chart; a known published contract is honored.
+pub async fn legacy_visual_binding(
+    stores: &Stores,
+    record: &DatasetRecord,
+) -> Result<Option<CardVisualBinding>, ReportError> {
+    let row = sqlx::query(
+        "SELECT template_id, template_version, couch_doc_id FROM user_chart_items
+        WHERE project_slug=$1 AND report_slug=$2 AND dataset_id=$3 AND owner_id=$4",
+    )
+    .bind(&record.project)
+    .bind(&record.report_slug)
+    .bind(&record.dataset_id)
+    .bind(&record.owner_id)
+    .fetch_optional(&stores.db.pool)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let doc_id: String = row.try_get("couch_doc_id")?;
+    let Some(doc) = stores
+        .docs
+        .get_record(&record.project, "owner-chart-v1", &doc_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let rows = doc.payload["rows"].as_array().cloned().unwrap_or_default();
+    let template: String = row.try_get("template_id")?;
+    let version: i64 = row.try_get("template_version")?;
+    match validated_visual_binding(
+        stores,
+        &template,
+        version,
+        &doc.payload["mapping"],
+        &doc.payload["config"],
+        &rows,
+    )
+    .await
+    {
+        Ok(binding) => Ok(Some(binding)),
+        Err(ReportError::BadRequest(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// A failed initial projection retains the idempotency intent in user_chart_items.
+/// Retrying the same creation repairs that exact item instead of making a duplicate.
+async fn repair_item_projection(
+    stores: &Stores,
+    datasets: &DatasetService,
+    detail: &OwnerItemDetail,
+    owner_id: &str,
+) -> Result<(), ReportError> {
+    let binding = validated_visual_binding(
+        stores,
+        &detail.item.template_id,
+        detail.item.template_version,
+        &detail.mapping,
+        &detail.config,
+        &detail.rows,
+    )
+    .await?;
+    let record = catalog::get_dataset(
+        &stores.db,
+        &detail.item.project,
+        &detail.item.report_slug,
+        &detail.item.dataset_id,
+    )
+    .await?;
+    let record = if let Some(record) = record {
+        record
+    } else {
+        let report =
+            catalog::get_report(&stores.db, &detail.item.project, &detail.item.report_slug)
+                .await?
+                .ok_or_else(|| ReportError::NotFound("Chart report unavailable".into()))?;
+        stage_owner_dataset(
+            stores,
+            &detail.item.project,
+            &detail.item.id,
+            &detail.item.report_slug,
+            &detail.item.dataset_id,
+            report
+                .title
+                .get("en")
+                .map(String::as_str)
+                .unwrap_or("Chart"),
+            &detail.item.source_app,
+            owner_id,
+            Audience::parse(&detail.item.audience),
+            &detail.mapping,
+            &detail.rows,
+        )
+        .await?
+    };
+    let mut tx = stores.db.pool.begin().await?;
+    catalog::upsert_dataset_in(&stores.db, &mut tx, &record).await?;
+    templates::write_card_visual_in(
+        &mut tx,
+        &record.project,
+        &record.report_slug,
+        &record.dataset_id,
+        &binding,
+    )
+    .await?;
+    tx.commit().await?;
+    datasets
+        .invalidate_visibility_change(&record.project, &record.report_slug)
+        .await;
+    Ok(())
+}
+
+fn require_personal_destination(scope: &ViewerScope, project: &str) -> Result<(), ReportError> {
+    if project != "annotations" && !scope.is_super_admin() {
+        return Err(ReportError::Forbidden(
+            "Personal resources use the dedicated Annotations destination".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -314,6 +573,13 @@ pub async fn create_item(
     header_idemp: Option<&str>,
 ) -> Result<(OwnerItemDetail, bool), ReportError> {
     let owner_id = require_owner_user(scope)?;
+    let _source_app = input
+        .source_app
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("annotations");
+    require_personal_destination(scope, project)?;
     catalog::active_project(&stores.db, project).await?;
 
     if input.template_id.trim().is_empty() || input.template_version < 1 {
@@ -343,6 +609,8 @@ pub async fn create_item(
         {
             let id: String = existing.try_get("id")?;
             let detail = get_item(stores, scope, &id).await?;
+            require_personal_destination(scope, &detail.item.project)?;
+            repair_item_projection(stores, datasets, &detail, owner_id).await?;
             return Ok((detail, false));
         }
     }
@@ -355,6 +623,15 @@ pub async fn create_item(
     let (max_bytes, max_records) = upload_limits(stores).await;
     validate_mapping_and_rows(&input.mapping, &input.rows, max_bytes, max_records)?;
 
+    let binding = validated_visual_binding(
+        stores,
+        &input.template_id,
+        input.template_version,
+        &input.mapping,
+        &input.config,
+        &input.rows,
+    )
+    .await?;
     let item_id = new_id();
     let report_slug = format!(
         "user-{}-{}",
@@ -405,7 +682,7 @@ pub async fn create_item(
         audience: audience.as_str().to_string(),
     };
     catalog::upsert_report(&stores.db, &rep).await?;
-    publish_owner_dataset(
+    let dataset = stage_owner_dataset(
         stores,
         project,
         &item_id,
@@ -442,6 +719,10 @@ pub async fn create_item(
     .execute(&stores.db.pool)
     .await?;
 
+    let mut tx = stores.db.pool.begin().await?;
+    catalog::upsert_dataset_in(&stores.db, &mut tx, &dataset).await?;
+    templates::write_card_visual_in(&mut tx, project, &report_slug, &dataset_id, &binding).await?;
+    tx.commit().await?;
     datasets.catalog_changed(project).await;
     let detail = get_item(stores, scope, &item_id).await?;
     Ok((detail, true))
@@ -472,13 +753,10 @@ pub async fn get_item(
     }
 
     let doc_id: String = row.try_get("couch_doc_id")?;
-    let docs = stores
+    let doc = stores
         .docs
-        .load_records(&project, "owner-chart-v1", 5000)
-        .await?;
-    let doc = docs
-        .into_iter()
-        .find(|d| d.id == doc_id)
+        .get_record(&project, "owner-chart-v1", &doc_id)
+        .await?
         .ok_or_else(|| ReportError::NotFound("item payload not found".into()))?;
 
     let rows = doc.payload["rows"].as_array().cloned().unwrap_or_default();
@@ -500,6 +778,7 @@ pub async fn replace_dataset(
     input: ReplaceDatasetInput,
 ) -> Result<OwnerItemDetail, ReportError> {
     let detail = get_item(stores, scope, item_id).await?;
+    require_personal_destination(scope, &detail.item.project)?;
     let expected = if_match.map(str::trim).unwrap_or("");
     if expected.is_empty() || expected != detail.item.etag {
         return Err(ReportError::Conflict(
@@ -522,6 +801,16 @@ pub async fn replace_dataset(
     let (max_bytes, max_records) = upload_limits(stores).await;
     validate_mapping_and_rows(&mapping, &input.rows, max_bytes, max_records)?;
 
+    let binding = validated_visual_binding(
+        stores,
+        &detail.item.template_id,
+        detail.item.template_version,
+        &mapping,
+        &config,
+        &input.rows,
+    )
+    .await?;
+
     let new_doc_key = format!("owner-item:{item_id}:{}", new_id());
     let new_etag = format!("\"{}\"", new_id());
     let ts = now_secs();
@@ -541,19 +830,9 @@ pub async fn replace_dataset(
     let new_doc_id = rec.id.clone();
     stores.docs.insert_records(&[rec]).await?;
 
-    sqlx::query(
-        "UPDATE user_chart_items SET couch_doc_id = $1, etag = $2, updated_at = $3 WHERE id = $4",
-    )
-    .bind(&new_doc_id)
-    .bind(&new_etag)
-    .bind(ts)
-    .bind(item_id)
-    .execute(&stores.db.pool)
-    .await?;
-
     let owner_id = require_owner_user(scope)?.to_string();
     let audience = Audience::parse(&detail.item.audience);
-    publish_owner_dataset(
+    let dataset = stage_owner_dataset(
         stores,
         &detail.item.project,
         item_id,
@@ -568,6 +847,27 @@ pub async fn replace_dataset(
     )
     .await?;
 
+    let mut tx = stores.db.pool.begin().await?;
+    catalog::upsert_dataset_in(&stores.db, &mut tx, &dataset).await?;
+    templates::write_card_visual_in(
+        &mut tx,
+        &detail.item.project,
+        &detail.item.report_slug,
+        &detail.item.dataset_id,
+        &binding,
+    )
+    .await?;
+    sqlx::query(
+        "UPDATE user_chart_items SET couch_doc_id = $1, etag = $2, updated_at = $3 WHERE id = $4",
+    )
+    .bind(&new_doc_id)
+    .bind(&new_etag)
+    .bind(ts)
+    .bind(item_id)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
     datasets
         .invalidate_visibility_change(&detail.item.project, &detail.item.report_slug)
         .await;
@@ -582,6 +882,7 @@ pub async fn patch_item(
     input: PatchOwnerItemInput,
 ) -> Result<OwnerItemDetail, ReportError> {
     let detail = get_item(stores, scope, item_id).await?;
+    require_personal_destination(scope, &detail.item.project)?;
     let caller = require_owner_user(scope)?;
     let authority = ControlAuthority::parse(&detail.item.control_authority);
     if !scope.can_publish_owned(&detail.item.project, caller, authority) {
@@ -597,11 +898,22 @@ pub async fn patch_item(
     let new_etag = format!("\"{}\"", new_id());
     let ts = now_secs();
 
+    let mut projection = None;
+    let mut next_doc = None;
     if input.config.is_some() || input.mapping.is_some() {
         let mapping = input.mapping.unwrap_or(detail.mapping);
         let config = input.config.unwrap_or(detail.config);
         let (max_bytes, max_records) = upload_limits(stores).await;
         validate_mapping_and_rows(&mapping, &detail.rows, max_bytes, max_records)?;
+        let binding = validated_visual_binding(
+            stores,
+            &detail.item.template_id,
+            detail.item.template_version,
+            &mapping,
+            &config,
+            &detail.rows,
+        )
+        .await?;
         let new_doc_key = format!("owner-item:{item_id}:{}", new_id());
         let rec = RecordDoc::new(
             &detail.item.project,
@@ -618,13 +930,43 @@ pub async fn patch_item(
         );
         let new_doc_id = rec.id.clone();
         stores.docs.insert_records(&[rec]).await?;
-        sqlx::query("UPDATE user_chart_items SET couch_doc_id = $1 WHERE id = $2")
-            .bind(&new_doc_id)
-            .bind(item_id)
-            .execute(&stores.db.pool)
-            .await?;
+        let dataset = stage_owner_dataset(
+            stores,
+            &detail.item.project,
+            item_id,
+            &detail.item.report_slug,
+            &detail.item.dataset_id,
+            &detail.item.report_slug,
+            &detail.item.source_app,
+            caller,
+            new_audience,
+            &mapping,
+            &detail.rows,
+        )
+        .await?;
+        projection = Some((dataset, binding));
+        next_doc = Some(new_doc_id);
     }
 
+    let mut tx = stores.db.pool.begin().await?;
+    if let Some((dataset, binding)) = projection {
+        catalog::upsert_dataset_in(&stores.db, &mut tx, &dataset).await?;
+        templates::write_card_visual_in(
+            &mut tx,
+            &detail.item.project,
+            &detail.item.report_slug,
+            &detail.item.dataset_id,
+            &binding,
+        )
+        .await?;
+    }
+    if let Some(doc) = next_doc {
+        sqlx::query("UPDATE user_chart_items SET couch_doc_id=$1 WHERE id=$2")
+            .bind(doc)
+            .bind(item_id)
+            .execute(&mut *tx)
+            .await?;
+    }
     sqlx::query(
         "UPDATE user_chart_items SET audience = $1, etag = $2, updated_at = $3 WHERE id = $4",
     )
@@ -632,7 +974,7 @@ pub async fn patch_item(
     .bind(&new_etag)
     .bind(ts)
     .bind(item_id)
-    .execute(&stores.db.pool)
+    .execute(&mut *tx)
     .await?;
 
     sqlx::query(
@@ -642,7 +984,7 @@ pub async fn patch_item(
     .bind(new_audience.as_str())
     .bind(&detail.item.project)
     .bind(&detail.item.report_slug)
-    .execute(&stores.db.pool)
+    .execute(&mut *tx)
     .await?;
 
     sqlx::query(
@@ -652,9 +994,10 @@ pub async fn patch_item(
     .bind(new_audience.as_str())
     .bind(&detail.item.project)
     .bind(&detail.item.report_slug)
-    .execute(&stores.db.pool)
+    .execute(&mut *tx)
     .await?;
 
+    tx.commit().await?;
     datasets
         .invalidate_visibility_change(&detail.item.project, &detail.item.report_slug)
         .await;

@@ -21,10 +21,10 @@ class PublicTab {
 }
 
 /// Top bar of every page (Carbon UI shell header): the Asodya mark on the left (opens the
-/// public site), the navigation tabs in the middle (Reports is one of them), the language and
-/// theme switches on the right. Narrow screens replace the tabs with a menu button. Session:
-/// on the public site a signed-in user gets Log out at the right end; in the report area the
-/// sidebar has it. A guest signs in from the overview hero or the report area prompt.
+/// public site), the navigation tabs in the middle (on public pages and the menu hub), the
+/// language and theme switches on the right. Inside a project dashboard (/v1/menu/:project and
+/// below), navigation tabs and the mobile menu panel are omitted. Session: on the public site
+/// a signed-in user gets Log out at the right end; in the report area the sidebar has it.
 class TopBar extends StatelessWidget implements PreferredSizeWidget {
   const TopBar({super.key});
 
@@ -88,6 +88,23 @@ class TopBar extends StatelessWidget implements PreferredSizeWidget {
       ),
       if (!path.startsWith(AppRoutes.menu)) const _PublicLogOut(),
     ];
+    final inDashboard = path.startsWith('${AppRoutes.menu}/') && path != AppRoutes.menu && path != '${AppRoutes.menu}/';
+    if (inDashboard) {
+      return Container(
+        height: height,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        decoration: BoxDecoration(
+          color: p.canvas,
+          border: Border(bottom: BorderSide(color: p.border)),
+        ),
+        child: Row(
+          children: [
+            Expanded(child: name),
+            Row(mainAxisSize: MainAxisSize.min, children: switches),
+          ],
+        ),
+      );
+    }
     return Container(
       height: height,
       padding: const EdgeInsets.symmetric(horizontal: 16),

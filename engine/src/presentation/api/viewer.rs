@@ -35,8 +35,8 @@ pub fn private<T: Serialize>(body: T) -> Response {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MeResponse {
-    /// Asodya user UUID from the gateway session; null for a service key.
-    pub user_id: Option<String>,
+    /// Asodya user UUID (the gateway `x-uuid`); null for a service key.
+    pub user_uuid_id: Option<String>,
     /// guest, viewer, project_admin, super_admin or service
     pub role: String,
     pub is_super_admin: bool,
@@ -55,7 +55,7 @@ pub struct MeResponse {
 pub async fn me(Caller(scope): Caller) -> Result<Response, ReportError> {
     require_session(&scope)?;
     Ok(private(MeResponse {
-        user_id: scope.user_uuid().map(str::to_string),
+        user_uuid_id: scope.user_uuid().map(str::to_string),
         role: scope.role().to_string(),
         is_super_admin: scope.is_super_admin(),
         admin_projects: scope.admin_projects.clone(),
@@ -79,7 +79,7 @@ pub async fn my_reports(
 ) -> Result<Response, ReportError> {
     require_session(&scope)?;
     let lang = resolve_lang(q.lang.as_deref(), &headers);
-    let items = reports::report_summaries(
+    let mut items = reports::report_summaries(
         &state.datasets,
         &project,
         &lang,
@@ -88,6 +88,7 @@ pub async fn my_reports(
         &scope,
     )
     .await?;
+    items.retain(|r| r.can_view && r.dataset_count > 0);
     Ok(private(paginate(items, q.page, q.page_size, &lang)))
 }
 

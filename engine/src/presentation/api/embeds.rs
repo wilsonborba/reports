@@ -122,9 +122,16 @@ pub async fn capture_snapshot(
 ) -> Result<Response, ReportError> {
     require_session(&scope)?;
     let lang = resolve_lang(query.get("lang").map(String::as_str), &headers);
-    let meta =
-        embeds::capture_snapshot(&state.datasets, &project, &report, &dataset, &lang, &scope)
-            .await?;
+    let meta = embeds::capture_snapshot(
+        &state.datasets,
+        &project,
+        &report,
+        &dataset,
+        &lang,
+        &query,
+        &scope,
+    )
+    .await?;
     let mut response = private(meta);
     *response.status_mut() = StatusCode::CREATED;
     Ok(response)
