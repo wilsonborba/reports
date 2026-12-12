@@ -13,6 +13,7 @@ pub mod fixtures;
 pub mod grants;
 pub mod http_retry;
 mod normalized;
+pub mod render_job_lock;
 pub mod schemas;
 pub mod sql;
 pub mod templates;

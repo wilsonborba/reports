@@ -1,6 +1,48 @@
+## [3.3.9] - 2026-12-12
+
+### Features
+
+- *(render-jobs)* Bind temporary jobs to authorized user data
+
+### Bug fixes
+
+- *(render-jobs)* Classify oversized changed snapshots consistently
+
+## 3.3.8 — 2026-12-10
+
+- Require ordinary personal owner-API creates and updates to use the dedicated destination regardless of caller-supplied source_app metadata. Verified administrators retain custom destination edits.
+- Preserve reads of legacy owner items, public browsing, immutable snapshots, ownership isolation and the separate service/admin ingestion paths. Existing items are not moved or rewritten.
+
+## 3.3.7 — 2026-12-10
+
+- Include authoritative owner identity in the private owner-item summary so Notes can verify and recover a recorded chart save. Preserve public dataset responses and strict cross-owner access checks.
+
+## 3.3.6 — 2026-12-10
+
+- Require ordinary Annotations resources to use the dedicated Annotations destination, including direct owner-API creation and updates. Verified administrators retain explicit destination choice.
+- Preserve existing read/browse paths, owner isolation, idempotent creation and selected chart rendering. Legacy resources remain readable; ordinary edits cannot write back into system destinations.
+
 # Changelog
 
 All notable changes to this project are listed here. The list comes from the commit history.
+
+## [3.3.5] - 2026-12-10
+
+- Owner chart rows retain their original table order, including equal categories, before the existing filter/sort/pagination pipeline. The fix uses existing source ordinals only for row schemas linked to owner-chart-v1 metadata. Cached pre-upgrade owner results are not reused. No document fields or schema versions change.
+
+## [3.3.4] - 2026-12-10
+
+- Existing charts with a known published stored template display it even when an older server never wrote their visual binding. A same-key creation retry repairs its original item.
+- Data replacement and settings updates commit the dataset pointer, visual binding and owner metadata together. A failed binding write retains the old data/configuration and ETag for retry. Invalid or unregistered legacy template metadata retains the prior automatic view.
+
+## [3.3.3] - 2026-12-10
+
+- Owner-created charts bind the selected published template, mapped fields and options to their generated dataset. Preview, note cards and replacement data retain the chosen visualization. Settings changes refresh the binding.
+- Validate template publication, slots, source field types and options before writing chart documents. Existing note and owner-chart document schemas are unchanged (Annotations #92).
+
+## [3.3.2] - 2026-12-10
+
+- Card snapshot capture honors the source's declared filters. Date-filtered snapshots preserve the selected period in existing metadata, so reopening the captured content agrees with the preview (Annotations #80).
 
 ## [3.3.1] - 2026-12-09
 
