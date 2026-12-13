@@ -401,7 +401,7 @@ class TestAggregatesRepeatability(unittest.TestCase):
             for method, path, body in self.engine.request_bodies
             if method == "PUT" and path.endswith("/visual")
         ]
-        self.assertEqual(len(visual_calls), 8)
+        self.assertEqual(len(visual_calls), len(aggregates.METRICS))
         self.assertTrue(all(body["version"] == 1 and body["options"] == {} for _, body in visual_calls))
         self.assertEqual(
             self.engine.call_log[0],
