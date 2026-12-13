@@ -2,6 +2,12 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.3.11] - 2026-12-13
+
+### Maintenance
+
+- *(repo)* Remove accidental `instagram-Dewj_eyjZpV/` directory from tracked repository files
+
 ## [3.3.10] - 2026-12-13
 
 ### Features
