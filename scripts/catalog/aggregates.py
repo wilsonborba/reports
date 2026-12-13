@@ -165,6 +165,20 @@ METRICS = [
         },
         "unit": "credentials",
     },
+    {
+        "id": "role-durations",
+        "metric": "role_durations",
+        "title": {
+            "en": "Role durations",
+            "pt-BR": "Duração dos cargos",
+            "th": "ระยะเวลาตำแหน่งงาน",
+        },
+        "source": "Wilson aggregate snapshot",
+        "visual": "horizontal_bar",
+        "dimension_label": {"en": "Role", "pt-BR": "Cargo", "th": "ตำแหน่ง"},
+        "measure_label": {"en": "Months", "pt-BR": "Meses", "th": "เดือน"},
+        "unit": "months",
+    },
 ]
 
 
