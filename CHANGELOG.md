@@ -2,6 +2,12 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.3.10] - 2026-12-13
+
+### Features
+
+- *(catalog)* Add `role-durations` metric to `technical-aggregates` for the Wilson portfolio
+
 ## [3.3.9] - 2026-12-12
 
 ### Features
