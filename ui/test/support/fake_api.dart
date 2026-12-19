@@ -206,7 +206,6 @@ class FakeApi {
     }
 
     routes['/projects/cortex/reports'] = reports;
-    routes['/me/projects/cortex/reports'] = reports;
   }
 
   /// Registers the list route of [project] for guests and for a session.
@@ -215,7 +214,6 @@ class FakeApi {
     dynamic Function(Map<String, String> query) handler,
   ) {
     routes['/projects/$project/reports'] = handler;
-    routes['/me/projects/$project/reports'] = handler;
   }
 
   /// Registers a report with [count] datasets; each dataset returns [rowsPerDataset] rows.

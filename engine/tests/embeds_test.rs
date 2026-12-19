@@ -99,7 +99,7 @@ async fn viewer_aware_search_embeds_placeholders_and_immutable_snapshots() {
     let (st, created, _) = t
         .call(
             "POST",
-            "/me/projects/cortex/items",
+            "/projects/cortex/items",
             &[("x-uuid", user_a), ("x-access-level", "1")],
             Some(json!({
                 "title": "Secret Alpha Chart",
@@ -127,7 +127,7 @@ async fn viewer_aware_search_embeds_placeholders_and_immutable_snapshots() {
     let (st, b_search, _) = t
         .call(
             "GET",
-            "/me/projects/cortex/reports?q=Secret",
+            "/projects/cortex/reports?q=Secret&readable=true",
             &[("x-uuid", user_b)],
             None,
         )
@@ -138,7 +138,7 @@ async fn viewer_aware_search_embeds_placeholders_and_immutable_snapshots() {
     let (st, a_search, _) = t
         .call(
             "GET",
-            "/me/projects/cortex/reports?q=bar-v1",
+            "/projects/cortex/reports?q=bar-v1&readable=true",
             &[("x-uuid", user_a)],
             None,
         )
@@ -200,7 +200,7 @@ async fn viewer_aware_search_embeds_placeholders_and_immutable_snapshots() {
     let (st, replaced, _) = t
         .call(
             "PUT",
-            &format!("/me/items/{item_id}/dataset"),
+            &format!("/items/{item_id}/dataset"),
             &[
                 ("x-uuid", user_a),
                 ("x-access-level", "1"),
