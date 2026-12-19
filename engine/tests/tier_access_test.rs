@@ -105,7 +105,7 @@ async fn report_lists_filter_by_report_tier() {
     assert_eq!(
         slugs(
             &t.get(
-                "/me/projects/cortex/reports?tier=hybrid",
+                "/projects/cortex/reports?tier=hybrid&readable=true",
                 &[("x-uuid", ALICE)]
             )
             .await
