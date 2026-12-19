@@ -235,9 +235,9 @@ class PublicFooter extends StatelessWidget {
                       site.companyTagline!,
                       style: TextStyle(fontSize: 12.5, color: p.textMuted),
                     ),
-                  if (buildTimestamp.isNotEmpty)
+                  if (buildLabel.isNotEmpty)
                     Text(
-                      buildTimestamp,
+                      buildLabel,
                       key: const Key('public_deploy_stamp'),
                       style: TextStyle(fontSize: 12.5, color: p.textMuted),
                     ),
