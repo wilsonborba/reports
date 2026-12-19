@@ -353,8 +353,6 @@ void main() {
     ) async {
       api.overrides['/projects/cortex/reports'] = (req) =>
           _json({'code': 'internal'}, 500);
-      api.overrides['/me/projects/cortex/reports'] = (req) =>
-          _json({'code': 'internal'}, 500);
       api.install(withSession: false);
       await tester.pumpWidget(
         const ReportsApp(initialLocation: '/v1/menu/cortex'),

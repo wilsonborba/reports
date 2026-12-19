@@ -12,8 +12,9 @@ use axum::Json;
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use super::identity::resolve_lang;
+use super::identity::{require_session, resolve_lang, Caller};
 use super::server::AppState;
+use super::viewer::private;
 use crate::core::error::ReportError;
 use crate::dal::catalog;
 use crate::domain::auth::ViewerScope;
@@ -44,6 +45,22 @@ pub struct CatalogQuery {
     pub q: Option<String>,
     /// Only reports of this tier: sample, hybrid or real (reports only)
     pub tier: Option<DataTier>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct ReportsListQuery {
+    /// en, pt-BR or th
+    pub lang: Option<String>,
+    /// Page number, starting at 1 (default 1)
+    pub page: Option<usize>,
+    /// Items per page (default 12, maximum 100)
+    pub page_size: Option<usize>,
+    /// Text search in slug, title, description and tags
+    pub q: Option<String>,
+    /// Only reports of this tier: sample, hybrid or real
+    pub tier: Option<DataTier>,
+    /// When true, requires a valid session and returns only reports the caller can view with datasets
+    pub readable: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -130,29 +147,47 @@ pub async fn project_theme(
 #[utoipa::path(
     get,
     path = "/projects/{project}/reports",
-    summary = "Reports that a guest can read",
-    description = "Example: `curl https://api.asodya.com/apps/reports/v1/projects/cortex/reports`",
-    params(("project" = String, Path, description = "Project slug"), CatalogQuery),
-    responses((status = 200, description = "One page of report summaries", body = Paged<ReportSummary>), (status = 404, description = "Project not found")),
+    summary = "List reports of a project for the caller",
+    description = "Guests see public report summaries. Signed-in callers see scoped summaries with private caching. Pass `readable=true` (requires session) to return only readable reports with at least one dataset. Example: `curl https://api.asodya.com/apps/reports/v1/projects/cortex/reports`",
+    params(("project" = String, Path, description = "Project slug"), ReportsListQuery),
+    responses(
+        (status = 200, description = "One page of report summaries", body = Paged<ReportSummary>),
+        (status = 401, description = "No session when readable=true"),
+        (status = 404, description = "Project not found")
+    ),
     tag = "Reports"
 )]
 pub async fn list_reports(
     State(state): State<Arc<AppState>>,
+    Caller(scope): Caller,
     Path(project): Path<String>,
-    Query(q): Query<CatalogQuery>,
+    Query(q): Query<ReportsListQuery>,
     headers: HeaderMap,
-) -> Result<Json<Paged<ReportSummary>>, ReportError> {
+) -> Result<Response, ReportError> {
+    let readable_only = q.readable == Some(true);
+    if readable_only {
+        require_session(&scope)?;
+    }
     let lang = resolve_lang(q.lang.as_deref(), &headers);
-    let items = reports::report_summaries(
+    let mut items = reports::report_summaries(
         &state.datasets,
         &project,
         &lang,
         q.q.as_deref(),
         q.tier,
-        &ViewerScope::guest(),
+        &scope,
     )
     .await?;
-    Ok(Json(paginate(items, q.page, q.page_size, &lang)))
+    if readable_only {
+        items.retain(|r| r.can_view && r.dataset_count > 0);
+        return Ok(private(paginate(items, q.page, q.page_size, &lang)));
+    }
+    let body = paginate(items, q.page, q.page_size, &lang);
+    if scope.is_authenticated() {
+        Ok(private(body))
+    } else {
+        Ok(Json(body).into_response())
+    }
 }
 
 #[utoipa::path(
