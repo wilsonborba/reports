@@ -63,6 +63,7 @@ App-controlled statistics (such as Certifications quiz stats and Cortex `/teleme
     paths(
         server::health,
         server::ready,
+        server::version,
         super::logs::stream,
         public::list_projects,
         public::list_templates,
@@ -200,6 +201,9 @@ App-controlled statistics (such as Certifications quiz stats and Cortex `/teleme
         crate::domain::reports::Skeleton,
         viewer::MeResponse,
         server::HealthResponse,
+        server::VersionResponse,
+        server::VersionMessage,
+        server::VersionData,
         crate::domain::datasets::service::CacheCounters,
     )),
     tags(
