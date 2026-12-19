@@ -41,7 +41,7 @@ async fn render_jobs_lifecycle_save_confirmation_expiry_cleanup_and_no_catalog_r
     let (st, _, _) = t
         .call(
             "POST",
-            "/render_jobs",
+            "/admin/render_jobs",
             &[],
             Some(json!({
                 "template_id": "bar",
@@ -57,7 +57,7 @@ async fn render_jobs_lifecycle_save_confirmation_expiry_cleanup_and_no_catalog_r
     let (st, _) = t
         .service(
             "POST",
-            "/render_jobs",
+            "/admin/render_jobs",
             json!({
                 "template_id": "bar",
                 "template_version": 1,
@@ -82,7 +82,7 @@ async fn render_jobs_lifecycle_save_confirmation_expiry_cleanup_and_no_catalog_r
     let (st, job) = t
         .service(
             "POST",
-            "/render_jobs",
+            "/admin/render_jobs",
             json!({
                 "template_id": "bar",
                 "template_version": 1,
@@ -115,18 +115,18 @@ async fn render_jobs_lifecycle_save_confirmation_expiry_cleanup_and_no_catalog_r
 
     // Read job succeeds.
     let (st, got) = t
-        .service("GET", &format!("/render_jobs/{job_id}"), json!({}))
+        .service("GET", &format!("/admin/render_jobs/{job_id}"), json!({}))
         .await;
     assert_eq!(st, StatusCode::OK, "{got}");
     assert_eq!(got["job_id"], job_id);
 
     // Delete without confirmed=true returns 409 Conflict and keeps job.
     let (st, _) = t
-        .service("DELETE", &format!("/render_jobs/{job_id}"), json!({}))
+        .service("DELETE", &format!("/admin/render_jobs/{job_id}"), json!({}))
         .await;
     assert_eq!(st, StatusCode::CONFLICT);
     let (st, _) = t
-        .service("GET", &format!("/render_jobs/{job_id}"), json!({}))
+        .service("GET", &format!("/admin/render_jobs/{job_id}"), json!({}))
         .await;
     assert_eq!(st, StatusCode::OK);
 
@@ -134,14 +134,14 @@ async fn render_jobs_lifecycle_save_confirmation_expiry_cleanup_and_no_catalog_r
     let (st, del) = t
         .service(
             "DELETE",
-            &format!("/render_jobs/{job_id}?confirmed=true"),
+            &format!("/admin/render_jobs/{job_id}?confirmed=true"),
             json!({}),
         )
         .await;
     assert_eq!(st, StatusCode::OK, "{del}");
     assert_eq!(del["deleted"], true);
     let (st, _) = t
-        .service("GET", &format!("/render_jobs/{job_id}"), json!({}))
+        .service("GET", &format!("/admin/render_jobs/{job_id}"), json!({}))
         .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 
@@ -149,7 +149,7 @@ async fn render_jobs_lifecycle_save_confirmation_expiry_cleanup_and_no_catalog_r
     let (st, job2) = t
         .service(
             "POST",
-            "/render_jobs",
+            "/admin/render_jobs",
             json!({
                 "template_id": "bar",
                 "template_version": 1,
@@ -166,14 +166,14 @@ async fn render_jobs_lifecycle_save_confirmation_expiry_cleanup_and_no_catalog_r
     let (st, cleaned) = t
         .service(
             "POST",
-            &format!("/render_jobs/cleanup?now_secs={}", exp + 1),
+            &format!("/admin/render_jobs/cleanup?now_secs={}", exp + 1),
             json!({}),
         )
         .await;
     assert_eq!(st, StatusCode::OK, "{cleaned}");
     assert_eq!(cleaned["cleaned"], 1);
     let (st, _) = t
-        .service("GET", &format!("/render_jobs/{job2_id}"), json!({}))
+        .service("GET", &format!("/admin/render_jobs/{job2_id}"), json!({}))
         .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 }

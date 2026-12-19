@@ -12,7 +12,7 @@ async fn call_with_headers(
     headers: &[(&str, &str)],
     mut body: Option<Value>,
 ) -> (StatusCode, Value) {
-    if method == "POST" && uri.starts_with("/me/projects/") && uri.ends_with("/items") {
+    if method == "POST" && uri.starts_with("/projects/") && uri.ends_with("/items") {
         if let Some(object) = body.as_mut().and_then(Value::as_object_mut) {
             object.entry("source_app").or_insert(json!("reports"));
         }
@@ -46,7 +46,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (st, _) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/annotations/items",
+        "/projects/annotations/items",
         Some(USER_1),
         &[],
         Some(json!({
@@ -64,7 +64,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (st, _) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/annotations/items",
+        "/projects/annotations/items",
         Some(USER_1),
         &[],
         Some(json!({
@@ -89,7 +89,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (st1, created1) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/annotations/items",
+        "/projects/annotations/items",
         Some(USER_1),
         &[("idempotency-key", "req-abc")],
         Some(payload.clone()),
@@ -102,7 +102,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (read_status, restored) = call_with_headers(
         &t,
         "GET",
-        &format!("/me/items/{item_id}"),
+        &format!("/items/{item_id}"),
         Some(USER_1),
         &[],
         None,
@@ -151,7 +151,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (st2, created2) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/annotations/items",
+        "/projects/annotations/items",
         Some(USER_1),
         &[("idempotency-key", "req-abc")],
         Some(payload),
@@ -174,7 +174,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (st, _) = call_with_headers(
         &t,
         "GET",
-        &format!("/me/items/{item_id}"),
+        &format!("/items/{item_id}"),
         Some(USER_2),
         &[],
         None,
@@ -186,7 +186,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (st, _) = call_with_headers(
         &t,
         "PUT",
-        &format!("/me/items/{item_id}/dataset"),
+        &format!("/items/{item_id}/dataset"),
         Some(USER_1),
         &[("if-match", "\"wrong-etag\"")],
         Some(json!({ "rows": [{ "x": "C", "y": 30 }] })),
@@ -197,7 +197,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (st, replaced) = call_with_headers(
         &t,
         "PUT",
-        &format!("/me/items/{item_id}/dataset"),
+        &format!("/items/{item_id}/dataset"),
         Some(USER_1),
         &[("if-match", &etag1)],
         Some(json!({ "rows": [{ "x": "C", "y": 30 }] })),
@@ -229,7 +229,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (status, _) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/annotations/items",
+        "/projects/annotations/items",
         Some(USER_1),
         &[],
         Some(
@@ -253,7 +253,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (status, patched_config) = call_with_headers(
         &t,
         "PATCH",
-        &format!("/me/items/{item_id}"),
+        &format!("/items/{item_id}"),
         Some(USER_1),
         &[],
         Some(json!({"config":{"legend":false}})),
@@ -276,7 +276,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (st, patched) = call_with_headers(
         &t,
         "PATCH",
-        &format!("/me/items/{item_id}"),
+        &format!("/items/{item_id}"),
         Some(USER_1),
         &[],
         Some(json!({ "audience": "public" })),
@@ -294,7 +294,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (st, warn) = call_with_headers(
         &t,
         "DELETE",
-        &format!("/me/items/{item_id}"),
+        &format!("/items/{item_id}"),
         Some(USER_1),
         &[],
         None,
@@ -307,7 +307,7 @@ async fn owner_api_create_idempotency_limits_if_match_visibility_and_delete() {
     let (st, del) = call_with_headers(
         &t,
         "DELETE",
-        &format!("/me/items/{item_id}?confirm=true"),
+        &format!("/items/{item_id}?confirm=true"),
         Some(USER_1),
         &[],
         None,
@@ -334,7 +334,7 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
     let (st1, created1) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/annotations/items",
+        "/projects/annotations/items",
         Some(USER_1),
         &[],
         Some(json!({
@@ -358,7 +358,7 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
     let (st2, created2) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/annotations/items",
+        "/projects/annotations/items",
         Some(USER_1),
         &[],
         Some(json!({
@@ -412,7 +412,7 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
     let (st, patched) = call_with_headers(
         &t,
         "PATCH",
-        &format!("/me/items/{id1}"),
+        &format!("/items/{id1}"),
         Some(USER_1),
         &[],
         Some(json!({ "audience": "public" })),
@@ -456,15 +456,8 @@ async fn making_one_personal_item_public_never_exposes_another_personal_item() {
         .contains(&report1));
 
     // User B still cannot read item 2 through owner API, report view, dataset page, or embed.
-    let (st, _) = call_with_headers(
-        &t,
-        "GET",
-        &format!("/me/items/{id2}"),
-        Some(USER_2),
-        &[],
-        None,
-    )
-    .await;
+    let (st, _) =
+        call_with_headers(&t, "GET", &format!("/items/{id2}"), Some(USER_2), &[], None).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 
     let (st, _) = call_with_headers(
@@ -530,7 +523,7 @@ async fn visual_write_failure_is_retryable_without_duplicate_or_partial_data_and
     let (status, _) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/annotations/items",
+        "/projects/annotations/items",
         Some(USER_1),
         &[("idempotency-key", "failed-projection")],
         Some(payload.clone()),
@@ -553,7 +546,7 @@ async fn visual_write_failure_is_retryable_without_duplicate_or_partial_data_and
     let (status, created) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/annotations/items",
+        "/projects/annotations/items",
         Some(USER_1),
         &[("idempotency-key", "failed-projection")],
         Some(payload),
@@ -572,22 +565,15 @@ async fn visual_write_failure_is_retryable_without_duplicate_or_partial_data_and
     let (status, _) = call_with_headers(
         &t,
         "PUT",
-        &format!("/me/items/{id}/dataset"),
+        &format!("/items/{id}/dataset"),
         Some(USER_1),
         &[("if-match", etag)],
         Some(replace.clone()),
     )
     .await;
     assert!(status.is_server_error());
-    let (_, unchanged) = call_with_headers(
-        &t,
-        "GET",
-        &format!("/me/items/{id}"),
-        Some(USER_1),
-        &[],
-        None,
-    )
-    .await;
+    let (_, unchanged) =
+        call_with_headers(&t, "GET", &format!("/items/{id}"), Some(USER_1), &[], None).await;
     assert_eq!(unchanged["item"]["etag"], etag);
     assert_eq!(unchanged["rows"][0]["y"], 10);
     let (_, preview) = call_with_headers(&t, "GET", &preview_path, Some(USER_1), &[], None).await;
@@ -596,22 +582,15 @@ async fn visual_write_failure_is_retryable_without_duplicate_or_partial_data_and
     let (status, _) = call_with_headers(
         &t,
         "PATCH",
-        &format!("/me/items/{id}"),
+        &format!("/items/{id}"),
         Some(USER_1),
         &[],
         Some(json!({"config":{"legend":false}})),
     )
     .await;
     assert!(status.is_server_error());
-    let (_, unchanged) = call_with_headers(
-        &t,
-        "GET",
-        &format!("/me/items/{id}"),
-        Some(USER_1),
-        &[],
-        None,
-    )
-    .await;
+    let (_, unchanged) =
+        call_with_headers(&t, "GET", &format!("/items/{id}"), Some(USER_1), &[], None).await;
     assert_eq!(unchanged["config"]["legend"], true);
     assert_eq!(unchanged["item"]["etag"], etag);
     sqlx::query("DROP TRIGGER fail_visual")
@@ -621,7 +600,7 @@ async fn visual_write_failure_is_retryable_without_duplicate_or_partial_data_and
     let (status, replaced) = call_with_headers(
         &t,
         "PUT",
-        &format!("/me/items/{id}/dataset"),
+        &format!("/items/{id}/dataset"),
         Some(USER_1),
         &[("if-match", etag)],
         Some(replace),
@@ -631,7 +610,7 @@ async fn visual_write_failure_is_retryable_without_duplicate_or_partial_data_and
     let (status, _) = call_with_headers(
         &t,
         "PATCH",
-        &format!("/me/items/{id}"),
+        &format!("/items/{id}"),
         Some(USER_1),
         &[],
         Some(json!({"config":{"legend":false}})),
@@ -675,7 +654,7 @@ async fn owner_source_order_preserves_equal_categories_reopen_sort_filter_page_a
         .enumerate()
         .map(|(i, x)| json!({"x":x,"y":i+1}))
         .collect();
-    let (status,created)=call_with_headers(&t,"POST","/me/projects/annotations/items",Some(USER_1),&[],
+    let (status,created)=call_with_headers(&t,"POST","/projects/annotations/items",Some(USER_1),&[],
         Some(json!({"template_id":"bar-v1","template_version":1,"mapping":{"category":"x","value":"y"},"rows":rows}))).await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let slug = created["item"]["report_slug"].as_str().unwrap();
@@ -779,7 +758,7 @@ async fn annotations_destination_blocks_direct_bypass_and_legacy_edits_but_prese
     let (status, _) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/cortex/items",
+        "/projects/cortex/items",
         Some(USER_1),
         &[],
         Some(input.clone()),
@@ -793,7 +772,7 @@ async fn annotations_destination_blocks_direct_bypass_and_legacy_edits_but_prese
         let (status, _) = call_with_headers(
             &t,
             "POST",
-            "/me/projects/cortex/items",
+            "/projects/cortex/items",
             Some(USER_1),
             &[],
             Some(spoofed),
@@ -804,7 +783,7 @@ async fn annotations_destination_blocks_direct_bypass_and_legacy_edits_but_prese
     let (status, first) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/annotations/items",
+        "/projects/annotations/items",
         Some(USER_1),
         &[("idempotency-key", "annotation-intent")],
         Some(input.clone()),
@@ -814,7 +793,7 @@ async fn annotations_destination_blocks_direct_bypass_and_legacy_edits_but_prese
     let (status, replay) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/annotations/items",
+        "/projects/annotations/items",
         Some(USER_1),
         &[("idempotency-key", "annotation-intent")],
         Some(input.clone()),
@@ -825,7 +804,7 @@ async fn annotations_destination_blocks_direct_bypass_and_legacy_edits_but_prese
     let (status, _) = call_with_headers(
         &t,
         "GET",
-        &format!("/me/items/{}", first["item"]["id"].as_str().unwrap()),
+        &format!("/items/{}", first["item"]["id"].as_str().unwrap()),
         Some(USER_2),
         &[],
         None,
@@ -835,14 +814,14 @@ async fn annotations_destination_blocks_direct_bypass_and_legacy_edits_but_prese
     let (status, legacy) = call_with_headers(
         &t,
         "POST",
-        "/me/projects/cortex/items",
+        "/projects/cortex/items",
         Some(USER_1),
         &[("x-access-level", "1")],
         Some(input),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{legacy}");
-    let uri = format!("/me/items/{}", legacy["item"]["id"].as_str().unwrap());
+    let uri = format!("/items/{}", legacy["item"]["id"].as_str().unwrap());
     // Even an older resource labeled as another app cannot bypass the destination policy.
     sqlx::query("UPDATE user_chart_items SET source_app='reports' WHERE id=$1")
         .bind(legacy["item"]["id"].as_str().unwrap())

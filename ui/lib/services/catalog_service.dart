@@ -53,7 +53,8 @@ class CatalogService {
     if (session.hasSession) {
       try {
         final key = 'me:${session.user?.userId}:reports:$project:$lang:$page:$pageSize:$query:${tier ?? ''}';
-        return Paged.fromJson(await _cached(key, () => api.getJson('/me/projects/$project/reports', q), persist: false), ReportSummary.fromJson);
+        final sessionQuery = {...q, 'readable': 'true'};
+        return Paged.fromJson(await _cached(key, () => api.getJson('/projects/$project/reports', sessionQuery), persist: false), ReportSummary.fromJson);
       } on ApiException catch (e) {
         if (!e.needsLogin && !e.accessLimited) rethrow;
         session.markExpired();
