@@ -12,11 +12,11 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use super::identity::{require_session, resolve_lang, Caller};
-use super::public::{CatalogQuery, ReportQuery};
+use super::public::ReportQuery;
 use super::server::AppState;
 use crate::core::error::ReportError;
 use crate::domain::datasets::{DatasetPage, FilterParam};
-use crate::domain::models::{paginate, Paged, ReportSummary, ReportView};
+use crate::domain::models::ReportView;
 use crate::domain::reports;
 
 /// Default and maximum number of dataset rows per request.
@@ -60,36 +60,6 @@ pub async fn me(Caller(scope): Caller) -> Result<Response, ReportError> {
         is_super_admin: scope.is_super_admin(),
         admin_projects: scope.admin_projects.clone(),
     }))
-}
-
-#[utoipa::path(
-    get,
-    path = "/me/projects/{project}/reports",
-    summary = "Reports that the signed-in caller can read",
-    params(("project" = String, Path, description = "Project slug"), CatalogQuery),
-    responses((status = 200, description = "One page of report summaries", body = Paged<ReportSummary>), (status = 401, description = "No session")),
-    tag = "Session"
-)]
-pub async fn my_reports(
-    State(state): State<Arc<AppState>>,
-    Caller(scope): Caller,
-    Path(project): Path<String>,
-    Query(q): Query<CatalogQuery>,
-    headers: HeaderMap,
-) -> Result<Response, ReportError> {
-    require_session(&scope)?;
-    let lang = resolve_lang(q.lang.as_deref(), &headers);
-    let mut items = reports::report_summaries(
-        &state.datasets,
-        &project,
-        &lang,
-        q.q.as_deref(),
-        q.tier,
-        &scope,
-    )
-    .await?;
-    items.retain(|r| r.can_view && r.dataset_count > 0);
-    Ok(private(paginate(items, q.page, q.page_size, &lang)))
 }
 
 #[utoipa::path(
