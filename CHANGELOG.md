@@ -2,6 +2,18 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.5.0] - 2026-12-19
+
+### Features
+
+- *(version)* Add Rule 29 /version, deployed_at version.json, and footer label
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.4.0 into development
+- *(gitflow)* Back-merge v3.4.0 into feature/main
+- *(gitflow)* Promote feature/main to development for v3.5.0
+
 ## [3.4.0] - 2026-12-19
 
 ### Refactoring
