@@ -248,16 +248,15 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/stats", get(public::global_stats))
         // Session routes (gateway session rule).
         .route("/me", get(viewer::me))
-        .route("/me/projects/:project/reports", get(viewer::my_reports))
-        .route("/me/projects/:project/items", post(super::owner::create_item))
+        .route("/projects/:project/items", post(super::owner::create_item))
         .route(
-            "/me/items/:id",
+            "/items/:id",
             get(super::owner::get_item)
                 .patch(super::owner::patch_item)
                 .delete(super::owner::delete_item),
         )
         .route(
-            "/me/items/:id/dataset",
+            "/items/:id/dataset",
             axum::routing::put(super::owner::replace_dataset),
         )
         .route("/projects/:project/reports/:report", get(viewer::report_view))
@@ -284,12 +283,18 @@ pub fn router(state: Arc<AppState>) -> Router {
         .nest("/admin/projects/:project", admin_routes(true))
         .route("/admin/fixtures/:manifest", axum::routing::delete(admin::delete_fixture))
         .route("/admin/operations", get(admin::operations))
-        .route("/me/render_jobs", post(super::render_jobs::create_owned))
-        .route("/me/render_jobs/:job_id", get(super::render_jobs::get_owned).delete(super::render_jobs::delete_owned))
-        .route("/render_jobs", post(super::render_jobs::create))
-        .route("/render_jobs/cleanup", post(super::render_jobs::cleanup))
+        .route("/render_jobs", post(super::render_jobs::create_owned))
         .route(
             "/render_jobs/:job_id",
+            get(super::render_jobs::get_owned).delete(super::render_jobs::delete_owned),
+        )
+        .route("/admin/render_jobs", post(super::render_jobs::create))
+        .route(
+            "/admin/render_jobs/cleanup",
+            post(super::render_jobs::cleanup),
+        )
+        .route(
+            "/admin/render_jobs/:job_id",
             get(super::render_jobs::get).delete(super::render_jobs::delete),
         )
         // The request log keeps the path only: a query can hold a login artifact.
