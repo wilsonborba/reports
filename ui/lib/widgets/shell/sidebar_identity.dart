@@ -12,13 +12,13 @@ import 'session_prompt.dart';
 class SidebarFooter extends StatefulWidget {
   final bool open;
 
-  /// Deploy time text; only the value shows, never a label.
-  final String stamp;
+  /// Deploy time text; defaults to Rule 29 [buildLabel] when omitted.
+  final String? stamp;
 
   const SidebarFooter({
     super.key,
     required this.open,
-    this.stamp = buildTimestamp,
+    this.stamp,
   });
 
   @override
@@ -40,7 +40,8 @@ class _SidebarFooterState extends State<SidebarFooter> {
         final user = SessionStore.instance.hasSession
             ? SessionStore.instance.user
             : null;
-        final showStamp = widget.open && widget.stamp.isNotEmpty;
+        final resolvedStamp = widget.stamp ?? buildLabel;
+        final showStamp = widget.open && resolvedStamp.isNotEmpty;
         if (user == null && !showStamp) return const SizedBox.shrink();
         final p = context.palette;
         return Column(
@@ -51,13 +52,13 @@ class _SidebarFooterState extends State<SidebarFooter> {
               _IdentityBlock(
                 user: user,
                 open: widget.open,
-                stamp: widget.stamp,
+                stamp: resolvedStamp,
               ),
             if (showStamp)
               Padding(
                 padding: EdgeInsets.fromLTRB(16, user == null ? 10 : 0, 16, 10),
                 child: Text(
-                  widget.stamp,
+                  resolvedStamp,
                   key: const Key('deploy_stamp'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
