@@ -225,6 +225,50 @@ fn admin_routes(with_reads: bool) -> Router<Arc<AppState>> {
         .route("/aggregates/sync", post(admin::sync_project_aggregates))
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct VersionMessage {
+    pub code: &'static str,
+    pub text: &'static str,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct VersionData {
+    pub app_id: &'static str,
+    pub version: &'static str,
+    pub deployed_at: &'static str,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct VersionResponse {
+    pub message: VersionMessage,
+    pub data: VersionData,
+}
+
+#[utoipa::path(
+    get,
+    path = "/version",
+    summary = "Service version and deployment timestamp",
+    description = "Returns the package version and ICT (+07:00) deployment timestamp without querying any store.",
+    responses((status = 200, description = "Version info", body = VersionResponse)),
+    tag = "Health"
+)]
+pub async fn version() -> (StatusCode, Json<VersionResponse>) {
+    (
+        StatusCode::OK,
+        Json(VersionResponse {
+            message: VersionMessage {
+                code: "version_retrieved",
+                text: "Reports backend version retrieved.",
+            },
+            data: VersionData {
+                app_id: "reports",
+                version: env!("CARGO_PKG_VERSION"),
+                deployed_at: env!("REPORTS_DEPLOYED_AT"),
+            },
+        }),
+    )
+}
+
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/logs/stream", get(super::logs::stream))
@@ -232,6 +276,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/", get(|| async { Json(serde_json::json!({"service": "reports", "openapi": "/openapi.json"})) }))
         .route("/health", get(health))
         .route("/ready", get(ready))
+        .route("/version", get(version))
         // Guest routes (gateway public rule).
         .route("/catalog", get(public::list_projects))
         .route("/templates", get(public::list_templates))
@@ -431,4 +476,31 @@ pub async fn run_server(settings: Settings) -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("{e}"))?,
     );
     serve_listener_until(stores, settings, wilson, listener, shutdown_signal()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn version_endpoint_returns_rule29_envelope_and_ict_timestamp() {
+        let (status, Json(body)) = version().await;
+        assert_eq!(status, StatusCode::OK);
+        let value = serde_json::to_value(body).expect("serialize version response");
+        assert_eq!(value["message"]["code"], "version_retrieved");
+        assert_eq!(
+            value["message"]["text"],
+            "Reports backend version retrieved."
+        );
+        assert_eq!(value["data"]["app_id"], "reports");
+        assert_eq!(value["data"]["version"], env!("CARGO_PKG_VERSION"));
+        let deployed_at = value["data"]["deployed_at"]
+            .as_str()
+            .expect("deployed_at string");
+        assert!(
+            deployed_at.ends_with("+07:00"),
+            "expected +07:00 offset, got {deployed_at}"
+        );
+        chrono::DateTime::parse_from_rfc3339(deployed_at).expect("valid RFC 3339 deployed_at");
+    }
 }
