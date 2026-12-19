@@ -81,7 +81,6 @@ App-controlled statistics (such as Certifications quiz stats and Cortex `/teleme
         embeds::snapshot_meta,
         embeds::snapshot_content,
         viewer::me,
-        viewer::my_reports,
         viewer::report_view,
         viewer::dataset_page,
         admin::put_project,
