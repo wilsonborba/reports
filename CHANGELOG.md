@@ -2,17 +2,46 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.4.0] - 2026-12-19
+
+### Refactoring
+
+- *(api)* Remove /me/ prefix from operational routes (#74)
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.3.11 into development
+- *(gitflow)* Back-merge v3.3.11 into feature/main
+- *(gitflow)* Promote feature/main to development for v3.4.0
+
 ## [3.3.11] - 2026-12-13
 
 ### Maintenance
 
-- *(repo)* Remove accidental `instagram-Dewj_eyjZpV/` directory from tracked repository files
+- *(gitflow)* Back-merge v3.3.10 into development
+- *(gitflow)* Back-merge v3.3.10 into feature/main
+- *(repo)* Remove accidental instagram-Dewj_eyjZpV directory
+
+### Other
+
+- Integrate removal of instagram-Dewj_eyjZpV into feature/main
+- Promote feature/main into development for v3.3.11
 
 ## [3.3.10] - 2026-12-13
 
 ### Features
 
-- *(catalog)* Add `role-durations` metric to `technical-aggregates` for the Wilson portfolio
+- *(catalog)* Add role-durations aggregate metric for Wilson portfolio
+
+### Maintenance
+
+- *(gitflow)* Synchronize Reports v3.3.9 into development
+- *(gitflow)* Synchronize Reports v3.3.9 into feature/main
+
+### Other
+
+- Integrate role-durations aggregate metric into feature/main
+- Promote feature/main into development for v3.3.10
 
 ## [3.3.9] - 2026-12-12
 
