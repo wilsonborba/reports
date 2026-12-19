@@ -240,14 +240,34 @@ async fn grants_open_one_card_or_one_report_and_revoke_takes_effect() {
         .unwrap()
         .iter()
         .all(|d| d["can_view"] == true));
-    let (_, mine) = t
-        .get("/me/projects/cortex/reports", &[("x-uuid", ALICE)])
+    assert_eq!(
+        t.get("/projects/cortex/reports?readable=true", &[]).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (s, mine, headers) = t
+        .call(
+            "GET",
+            "/projects/cortex/reports?readable=true",
+            &[("x-uuid", ALICE)],
+            None,
+        )
         .await;
+    assert_eq!(s, StatusCode::OK, "{mine}");
+    assert_eq!(headers["cache-control"], "private, no-store");
     assert_eq!(mine["total"], 1);
     let (_, bobs) = t
-        .get("/me/projects/cortex/reports", &[("x-uuid", BOB)])
+        .get("/projects/cortex/reports?readable=true", &[("x-uuid", BOB)])
         .await;
     assert_eq!(bobs["total"], 0, "hidden for users without a grant");
+    let (_, _, authed_headers) = t
+        .call(
+            "GET",
+            "/projects/cortex/reports",
+            &[("x-uuid", ALICE)],
+            None,
+        )
+        .await;
+    assert_eq!(authed_headers["cache-control"], "private, no-store");
 }
 
 #[tokio::test]

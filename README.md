@@ -302,9 +302,9 @@ Authenticated users can render an existing readable dataset through these sessio
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/me/render_jobs` | Capture the complete authorized dataset for a published template. |
-| GET | `/me/render_jobs/{job_id}` | Read the caller's captured job after current source checks. |
-| DELETE | `/me/render_jobs/{job_id}?confirmed=true` | Discard the caller's job after durable image storage. |
+| POST | `/render_jobs` | Capture the complete authorized dataset for a published template. |
+| GET | `/render_jobs/{job_id}` | Read the caller's captured job after current source checks. |
+| DELETE | `/render_jobs/{job_id}?confirmed=true` | Discard the caller's job after durable image storage. |
 
 The gateway prefix is `/apps/reports/v1`. Mutations require the normal session CSRF check. The create request replaces raw rows with `source: {project, report, dataset, filters?, lang?}`. Filter keys use the existing `f.<field>`, `f.<field>.from` and `f.<field>.to` grammar. Language is `en`, `pt-BR` or `th`. Template ID/version, mapping, config, width, height, scale and TTL keep their existing meanings. Owner fields, raw rows, offsets, row indices and `originating_scope` are not accepted. The server sets ownership and origin.
 

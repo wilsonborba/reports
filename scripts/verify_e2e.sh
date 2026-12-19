@@ -134,7 +134,7 @@ else
   record FAIL "no public report with both a public and a gated card"
 fi
 expect "me" GET "/me" 401,403
-expect "my reports" GET "/me/projects/cortex/reports" 401,403
+expect "readable reports require session" GET "/projects/cortex/reports?readable=true" 401,403
 expect "admin write without a key" PUT "/projects/cortex/admin/project" 401,403 "Content-Type: application/json"
 expect "admin ingest without a key" POST "/projects/cortex/admin/ingest/telemetry_event" 401,403 "Content-Type: application/json"
 expect "fixture delete without a key" DELETE "/admin/fixtures/sample-v1-cortex" 401,403,404

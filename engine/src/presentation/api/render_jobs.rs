@@ -38,7 +38,7 @@ pub struct CleanupQuery {
 
 #[utoipa::path(
     post,
-    path = "/render_jobs",
+    path = "/admin/render_jobs",
     summary = "Create a temporary validated question visual render job",
     responses(
         (status = 201, description = "Render job created", body = render_jobs::RenderJob),
@@ -63,7 +63,7 @@ pub async fn create(
 
 #[utoipa::path(
     get,
-    path = "/render_jobs/{job_id}",
+    path = "/admin/render_jobs/{job_id}",
     summary = "Read a temporary question visual render job",
     responses(
         (status = 200, description = "Render job", body = render_jobs::RenderJob),
@@ -85,7 +85,7 @@ pub async fn get(
 
 #[utoipa::path(
     delete,
-    path = "/render_jobs/{job_id}",
+    path = "/admin/render_jobs/{job_id}",
     summary = "Delete a temporary render job after durable FSM save confirmation",
     params(("confirmed" = bool, Query, description = "Must be true after durable save")),
     responses(
@@ -108,7 +108,7 @@ pub async fn delete(
 
 #[utoipa::path(
     post,
-    path = "/render_jobs/cleanup",
+    path = "/admin/render_jobs/cleanup",
     summary = "Clean up expired temporary render jobs",
     responses((status = 200, description = "Cleanup outcome", body = render_jobs::CleanupOutcome)),
     tag = "RenderJobs"
@@ -123,7 +123,7 @@ pub async fn cleanup(
     Ok((StatusCode::OK, private(out)).into_response())
 }
 
-#[utoipa::path(post, path = "/me/render_jobs", request_body = crate::domain::user_render_jobs::CreateUserRenderJobInput,
+#[utoipa::path(post, path = "/render_jobs", request_body = crate::domain::user_render_jobs::CreateUserRenderJobInput,
     responses((status=201, description="Owner-scoped render job", body=crate::domain::user_render_jobs::UserRenderJobResponse),
     (status=400, description="Invalid template, source, filter, binding or size"),
     (status=401, description="User session required"),(status=403, description="Source access denied"),
@@ -141,7 +141,7 @@ pub async fn create_owned(
     *response.status_mut() = StatusCode::CREATED;
     Ok(response)
 }
-#[utoipa::path(get, path="/me/render_jobs/{job_id}", responses((status=200, description="Owned job after source access check", body=crate::domain::user_render_jobs::UserRenderJobResponse),
+#[utoipa::path(get, path="/render_jobs/{job_id}", responses((status=200, description="Owned job after source access check", body=crate::domain::user_render_jobs::UserRenderJobResponse),
     (status=400, description="Published template is unavailable"),(status=401, description="User session required"),
     (status=403, description="Source access revoked"),(status=404, description="Missing, hidden, expired or not owned"),
     (status=409, description="source_changed: prepare a new authorized snapshot"),
@@ -155,7 +155,7 @@ pub async fn get_owned(
         crate::domain::user_render_jobs::get(&state.stores, &state.datasets, &scope, &id).await?,
     ))
 }
-#[utoipa::path(delete, path="/me/render_jobs/{job_id}", params(("confirmed"=bool,Query,description="Durable save confirmed")),
+#[utoipa::path(delete, path="/render_jobs/{job_id}", params(("confirmed"=bool,Query,description="Durable save confirmed")),
     responses((status=200, description="Owned job discarded", body=render_jobs::DeleteRenderJobOutcome),
     (status=401, description="User session required"),(status=404, description="Missing, expired or not owned"),(status=409, description="Save confirmation required"),(status=503, description="Storage unavailable")), tag="RenderJobs")]
 pub async fn delete_owned(

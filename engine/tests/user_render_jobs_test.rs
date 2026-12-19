@@ -45,12 +45,7 @@ fn input() -> Value {
 }
 async fn create(t: &TestApp, user: &str) -> (StatusCode, Value) {
     let (status, body, _) = t
-        .call(
-            "POST",
-            "/me/render_jobs",
-            &[("x-uuid", user)],
-            Some(input()),
-        )
+        .call("POST", "/render_jobs", &[("x-uuid", user)], Some(input()))
         .await;
     (status, body)
 }
@@ -68,7 +63,7 @@ async fn user_jobs_preserve_captured_rows_and_hide_other_users_and_legacy_jobs()
         .any(|field| field["name"] == "provider" && field["type"] == "string"));
     assert!(serde_json::to_vec(&job).unwrap().len() <= 1_048_576);
     let id = job["job_id"].as_str().unwrap();
-    let path = format!("/me/render_jobs/{id}");
+    let path = format!("/render_jobs/{id}");
     let (status, read, headers) = t.call("GET", &path, &[("x-uuid", ALICE)], None).await;
     assert_eq!(status, StatusCode::OK, "{read}");
     assert_eq!(read, job);
@@ -78,7 +73,7 @@ async fn user_jobs_preserve_captured_rows_and_hide_other_users_and_legacy_jobs()
         StatusCode::NOT_FOUND
     );
     assert_eq!(
-        t.get("/me/render_jobs/unknown", &[("x-uuid", BOB)]).await.0,
+        t.get("/render_jobs/unknown", &[("x-uuid", BOB)]).await.0,
         StatusCode::NOT_FOUND
     );
     assert_eq!(
@@ -96,9 +91,9 @@ async fn user_jobs_preserve_captured_rows_and_hide_other_users_and_legacy_jobs()
         t.call("DELETE", &path, &[("x-uuid", ALICE)], None).await.0,
         StatusCode::CONFLICT
     );
-    let (status, legacy) = t.service("POST", "/render_jobs", json!({"template_id":"user-bar","template_version":1,"mapping":{"category":["provider"],"value":["tokens"]},"rows":[{"provider":"manual","tokens":1.0}]})).await;
+    let (status, legacy) = t.service("POST", "/admin/render_jobs", json!({"template_id":"user-bar","template_version":1,"mapping":{"category":["provider"],"value":["tokens"]},"rows":[{"provider":"manual","tokens":1.0}]})).await;
     assert_eq!(status, StatusCode::CREATED, "{legacy}");
-    let legacy_path = format!("/me/render_jobs/{}", legacy["job_id"].as_str().unwrap());
+    let legacy_path = format!("/render_jobs/{}", legacy["job_id"].as_str().unwrap());
     assert_eq!(
         t.get(&legacy_path, &[("x-uuid", ALICE)]).await.0,
         StatusCode::NOT_FOUND
@@ -116,7 +111,7 @@ async fn user_jobs_preserve_captured_rows_and_hide_other_users_and_legacy_jobs()
     );
     assert_eq!(
         t.get(
-            &format!("/render_jobs/{id}"),
+            &format!("/admin/render_jobs/{id}"),
             &[("x-reports-service-key", SERVICE_KEY)]
         )
         .await
@@ -127,7 +122,7 @@ async fn user_jobs_preserve_captured_rows_and_hide_other_users_and_legacy_jobs()
     assert_eq!(
         t.call(
             "DELETE",
-            &format!("/render_jobs/{id}?confirmed=true"),
+            &format!("/admin/render_jobs/{id}?confirmed=true"),
             &[("x-reports-service-key", SERVICE_KEY)],
             None
         )
@@ -158,7 +153,7 @@ async fn anonymous_service_only_and_forged_authority_cannot_create_user_jobs() {
         vec![("x-reports-service-key", SERVICE_KEY), ("x-uuid", ALICE)],
     ] {
         assert_eq!(
-            t.call("POST", "/me/render_jobs", &headers, Some(input()))
+            t.call("POST", "/render_jobs", &headers, Some(input()))
                 .await
                 .0,
             StatusCode::UNAUTHORIZED
@@ -177,7 +172,7 @@ async fn anonymous_service_only_and_forged_authority_cannot_create_user_jobs() {
             body[change] = json!("untrusted");
         }
         assert_eq!(
-            t.call("POST", "/me/render_jobs", &[("x-uuid", ALICE)], Some(body))
+            t.call("POST", "/render_jobs", &[("x-uuid", ALICE)], Some(body))
                 .await
                 .0,
             StatusCode::UNPROCESSABLE_ENTITY
@@ -190,7 +185,7 @@ async fn anonymous_service_only_and_forged_authority_cannot_create_user_jobs() {
         let mut body = input();
         body["source"] = source;
         assert_eq!(
-            t.call("POST", "/me/render_jobs", &[("x-uuid", ALICE)], Some(body))
+            t.call("POST", "/render_jobs", &[("x-uuid", ALICE)], Some(body))
                 .await
                 .0,
             StatusCode::BAD_REQUEST
@@ -199,7 +194,7 @@ async fn anonymous_service_only_and_forged_authority_cannot_create_user_jobs() {
     let mut body = input();
     body["ttl_seconds"] = json!(901);
     assert_eq!(
-        t.call("POST", "/me/render_jobs", &[("x-uuid", ALICE)], Some(body))
+        t.call("POST", "/render_jobs", &[("x-uuid", ALICE)], Some(body))
             .await
             .0,
         StatusCode::BAD_REQUEST
@@ -211,7 +206,7 @@ async fn source_revocation_blocks_read_and_create_but_owner_can_discard() {
     let t = setup().await;
     let (status, job) = create(&t, ALICE).await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
-    let path = format!("/me/render_jobs/{}", job["job_id"].as_str().unwrap());
+    let path = format!("/render_jobs/{}", job["job_id"].as_str().unwrap());
     assert_eq!(
         t.service(
             "PUT",
@@ -238,7 +233,7 @@ async fn source_revocation_blocks_read_and_create_but_owner_can_discard() {
     assert_eq!(
         t.call(
             "POST",
-            "/me/render_jobs",
+            "/render_jobs",
             &[("x-uuid", BOB), ("x-project-admin", "true")],
             Some(input())
         )
@@ -263,7 +258,7 @@ async fn source_revocation_blocks_read_and_create_but_owner_can_discard() {
 async fn changed_authorized_rows_and_field_scope_require_a_fresh_job() {
     let t = setup().await;
     let (_, job) = create(&t, ALICE).await;
-    let path = format!("/me/render_jobs/{}", job["job_id"].as_str().unwrap());
+    let path = format!("/render_jobs/{}", job["job_id"].as_str().unwrap());
     assert_eq!(
         t.ingest(json!([event("row-c", "gamma", "m3", 30, 90, true)]))
             .await
@@ -293,7 +288,7 @@ async fn changed_authorized_rows_and_field_scope_require_a_fresh_job() {
     );
     assert_eq!(
         t.get(
-            &format!("/me/render_jobs/{}", new_job["job_id"].as_str().unwrap()),
+            &format!("/render_jobs/{}", new_job["job_id"].as_str().unwrap()),
             &[("x-uuid", ALICE)]
         )
         .await
@@ -323,12 +318,7 @@ async fn concurrent_admission_is_per_user_and_discard_frees_capacity() {
         "{results:?}"
     );
     let (status, body, headers) = t
-        .call(
-            "POST",
-            "/me/render_jobs",
-            &[("x-uuid", ALICE)],
-            Some(input()),
-        )
+        .call("POST", "/render_jobs", &[("x-uuid", ALICE)], Some(input()))
         .await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(body["code"], "render_job_limit");
@@ -351,7 +341,7 @@ async fn concurrent_admission_is_per_user_and_discard_frees_capacity() {
     assert_eq!(
         t.call(
             "DELETE",
-            &format!("/me/render_jobs/{id}?confirmed=true"),
+            &format!("/render_jobs/{id}?confirmed=true"),
             &[("x-uuid", ALICE)],
             None
         )
@@ -378,7 +368,7 @@ async fn expiry_and_cleanup_are_safe_and_published_templates_are_public() {
     assert_eq!(
         t.call(
             "POST",
-            "/render_jobs/cleanup",
+            "/admin/render_jobs/cleanup",
             &[("x-uuid", ALICE)],
             Some(json!({}))
         )
@@ -395,19 +385,19 @@ async fn expiry_and_cleanup_are_safe_and_published_templates_are_public() {
     expired["source"] = input()["source"].clone();
     t.docs.put_render_job(&expired).await.unwrap();
     assert_eq!(
-        t.get(&format!("/me/render_jobs/{id}"), &[("x-uuid", ALICE)])
+        t.get(&format!("/render_jobs/{id}"), &[("x-uuid", ALICE)])
             .await
             .0,
         StatusCode::NOT_FOUND
     );
     assert_eq!(
-        t.get(&format!("/me/render_jobs/{id}"), &[("x-uuid", BOB)])
+        t.get(&format!("/render_jobs/{id}"), &[("x-uuid", BOB)])
             .await
             .0,
         StatusCode::NOT_FOUND
     );
     let (status, cleaned) = t
-        .service("POST", "/render_jobs/cleanup?now_secs=2", json!({}))
+        .service("POST", "/admin/render_jobs/cleanup?now_secs=2", json!({}))
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(cleaned["cleaned"], 1);
@@ -439,7 +429,7 @@ async fn row_and_byte_bounds_reject_truncation_without_partial_jobs() {
     let mut empty = input();
     empty["source"]["filters"] = json!({"f.provider":"absent"});
     assert_eq!(
-        t.call("POST", "/me/render_jobs", &[("x-uuid", ALICE)], Some(empty))
+        t.call("POST", "/render_jobs", &[("x-uuid", ALICE)], Some(empty))
             .await
             .0,
         StatusCode::BAD_REQUEST
@@ -465,12 +455,7 @@ async fn row_and_byte_bounds_reject_truncation_without_partial_jobs() {
     let mut selected = input();
     selected["source"]["filters"] = json!({"f.provider":"p-1"});
     let (status, job, _) = t
-        .call(
-            "POST",
-            "/me/render_jobs",
-            &[("x-uuid", ALICE)],
-            Some(selected),
-        )
+        .call("POST", "/render_jobs", &[("x-uuid", ALICE)], Some(selected))
         .await;
     assert_eq!(status, StatusCode::CREATED, "{job}");
     assert_eq!(job["rows"].as_array().unwrap().len(), 1);
@@ -491,7 +476,7 @@ async fn row_and_byte_bounds_reject_truncation_without_partial_jobs() {
             .collect::<Vec<_>>();
         assert_eq!(t.ingest(json!(records)).await.0, StatusCode::CREATED);
     }
-    let old_path = format!("/me/render_jobs/{}", prior["job_id"].as_str().unwrap());
+    let old_path = format!("/render_jobs/{}", prior["job_id"].as_str().unwrap());
     let (status, error) = t.get(&old_path, &[("x-uuid", ALICE)]).await;
     assert_eq!(status, StatusCode::CONFLICT, "{error}");
     assert_eq!(error["code"], "source_changed");
@@ -529,7 +514,7 @@ async fn unpublished_templates_and_invalid_bindings_never_create_a_job() {
         let mut body = input();
         body[field] = value;
         assert_eq!(
-            t.call("POST", "/me/render_jobs", &[("x-uuid", ALICE)], Some(body))
+            t.call("POST", "/render_jobs", &[("x-uuid", ALICE)], Some(body))
                 .await
                 .0,
             StatusCode::BAD_REQUEST
@@ -541,7 +526,7 @@ async fn unpublished_templates_and_invalid_bindings_never_create_a_job() {
     assert_eq!(create(&t, BOB).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(
         t.get(
-            &format!("/me/render_jobs/{}", job["job_id"].as_str().unwrap()),
+            &format!("/render_jobs/{}", job["job_id"].as_str().unwrap()),
             &[("x-uuid", ALICE)]
         )
         .await
