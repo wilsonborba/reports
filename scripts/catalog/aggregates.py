@@ -72,6 +72,44 @@ METRICS = [
         "unit": "projects",
     },
     {
+        "id": "homepage-commit-activity",
+        "metric": "homepage_commits_daily",
+        "title": {
+            "en": "Commits over time",
+            "pt-BR": "Commits ao longo do tempo",
+            "th": "คอมมิตตามเวลา",
+        },
+        "source": "GitHub default-branch commit API for the API-selected homepage repositories",
+        "description": {
+            "en": "Complete daily UTC commit counts across the currently featured repositories for the latest 28 full days.",
+            "pt-BR": "Contagem diária completa de commits em UTC nos repositórios atualmente em destaque nos últimos 28 dias completos.",
+            "th": "จำนวนคอมมิตรายวัน UTC จากรีโพซิทอรีที่แสดงล่าสุดใน 28 วันที่สมบูรณ์ล่าสุด",
+        },
+        "visual": "line",
+        "template_id": "annotations-chart-line",
+        "template_version": 2,
+        "unit": "commits",
+    },
+    {
+        "id": "catalog-snapshot",
+        "metric": "homepage_catalog_snapshot",
+        "title": {
+            "en": "Catalog snapshot",
+            "pt-BR": "Resumo do catálogo",
+            "th": "ภาพรวมแค็ตตาล็อก",
+        },
+        "source": "Current GitHub repository statistics from the Domain landing snapshot",
+        "description": {
+            "en": "Current repository stars and open issues across the catalog projects.",
+            "pt-BR": "Estrelas atuais dos repositórios e issues abertas nos projetos do catálogo.",
+            "th": "จำนวนดาวปัจจุบันและอิชชูที่เปิดของโปรเจกต์ในแค็ตตาล็อก",
+        },
+        "visual": "horizontal_bar",
+        "dimension_label": {"en": "Metric", "pt-BR": "Indicador", "th": "ตัวชี้วัด"},
+        "measure_label": {"en": "Count", "pt-BR": "Quantidade", "th": "จำนวน"},
+        "unit": "count",
+    },
+    {
         "id": "languages-distribution",
         "metric": "languages_distribution",
         "title": {
@@ -184,6 +222,41 @@ METRICS = [
 
 def build_calculation(spec: dict) -> dict:
     metric = spec["metric"]
+    if spec["id"] == "homepage-commit-activity":
+        return {
+            "title": spec["title"],
+            "description": spec["description"],
+            "source": SCHEMA_NAME,
+            "latest_snapshot": LATEST_SNAPSHOT,
+            "where": [
+                {"field": "metric", "op": "eq", "value": metric},
+                {"field": "snapshot_complete", "op": "eq", "value": False},
+                {"field": "availability", "op": "eq", "value": "available"},
+            ],
+            "stages": [
+                {
+                    "group_by": ["key"],
+                    "measures": [{"name": "count", "agg": "sum", "field": "value"}],
+                }
+            ],
+            "sort": [{"field": "key"}],
+            "fields": [
+                {
+                    "name": "key",
+                    "label": {"en": "Day", "pt-BR": "Dia", "th": "วัน"},
+                    "type": "date",
+                    "role": "dimension",
+                },
+                {
+                    "name": "count",
+                    "label": {"en": "Commits", "pt-BR": "Commits", "th": "คอมมิต"},
+                    "type": "integer",
+                    "unit": "commits",
+                    "role": "measure",
+                },
+            ],
+        }
+
     if spec["id"] == "language-bytes-share":
         return {
             "title": spec["title"],
@@ -312,6 +385,7 @@ def build_calculation(spec: dict) -> dict:
 
     return {
         "title": spec["title"],
+        **({"description": spec["description"]} if "description" in spec else {}),
         "source": SCHEMA_NAME,
         "latest_snapshot": LATEST_SNAPSHOT,
         "where": [
@@ -364,6 +438,8 @@ def build_bundle(data_tier: str = "sample") -> dict:
                 "id": spec["id"],
                 "metric": spec["metric"],
                 "visual": spec["visual"],
+                **({"template_id": spec["template_id"]} if "template_id" in spec else {}),
+                **({"template_version": spec["template_version"]} if "template_version" in spec else {}),
                 "data_tier": data_tier,
                 "calculation": build_calculation(spec),
                 "meta": {
@@ -412,8 +488,8 @@ def visual_binding(ds: dict) -> dict:
     else:
         mapping = {"category": ["key"], "value": ["count"]}
     return {
-        "template": ds["visual"],
-        "version": 1,
+        "template": ds.get("template_id", ds["visual"]),
+        "version": ds.get("template_version", 1),
         "mapping": mapping,
         "options": {},
     }
@@ -441,7 +517,7 @@ def require_published_visual_templates(engine: Engine, project: str, bundle: dic
             continue
         template = published[identity]
         slots = {slot.get("slot_name"): slot for slot in template.get("slots", [])}
-        if template.get("visual") != binding["template"]:
+        if template.get("visual") != dataset["visual"]:
             problems.append(f"{identity[0]} v{identity[1]} has an unexpected visual")
             continue
         for slot_name, slot in slots.items():
