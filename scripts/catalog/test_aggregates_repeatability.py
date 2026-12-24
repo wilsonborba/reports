@@ -175,6 +175,10 @@ class FakeReportsEngine:
                 {"slot_name": "category", "role": "dimension", "is_required": True, "min_count": 1, "max_count": 1, "accepted_types": ["string", "enum", "boolean"]},
                 {"slot_name": "value", "role": "measure", "is_required": True, "min_count": 1, "max_count": 1, "accepted_types": ["integer", "float", "percent"]},
             ]},
+            {"template_id": "annotations-chart-line", "version": 2, "visual": "line", "slots": [
+                {"slot_name": "category", "role": "dimension", "is_required": True, "min_count": 1, "max_count": 1, "accepted_types": ["string", "integer", "float", "date", "datetime"]},
+                {"slot_name": "value", "role": "measure", "is_required": True, "min_count": 1, "max_count": 1, "accepted_types": ["integer", "float", "percent"]},
+            ]},
         ]
 
     def request(self, method: str, path: str, body=None, fixture: bool = True):
@@ -357,7 +361,7 @@ class TestAggregatesRepeatability(unittest.TestCase):
         self.project = "test-project"
 
     def test_fresh_apply_bundle(self):
-        """Initial run on empty catalog publishes schema v1 and eight calculations with real visual bindings."""
+        """Initial run publishes the complete aggregate catalog with Reports-owned visuals."""
         aggregates.apply_bundle(self.engine, self.project)
 
         # Check schema v1
@@ -396,13 +400,33 @@ class TestAggregatesRepeatability(unittest.TestCase):
             bindings["language-bytes-share"]["mapping"],
             {"category": ["key"], "value": ["percentage"]},
         )
+        self.assertEqual(
+            bindings["homepage-commit-activity"],
+            {
+                "template": "annotations-chart-line",
+                "version": 2,
+                "mapping": {"category": ["key"], "value": ["count"]},
+                "options": {},
+            },
+        )
+        self.assertEqual(
+            bindings["catalog-snapshot"],
+            {
+                "template": "horizontal_bar",
+                "version": 1,
+                "mapping": {"category": ["key"], "value": ["count"]},
+                "options": {},
+            },
+        )
         visual_calls = [
             (path, body)
             for method, path, body in self.engine.request_bodies
             if method == "PUT" and path.endswith("/visual")
         ]
         self.assertEqual(len(visual_calls), len(aggregates.METRICS))
-        self.assertTrue(all(body["version"] == 1 and body["options"] == {} for _, body in visual_calls))
+        self.assertTrue(all(body["options"] == {} for _, body in visual_calls))
+        line_visual = next(body for path, body in visual_calls if "/homepage-commit-activity/visual" in path)
+        self.assertEqual(line_visual["version"], 2)
         self.assertEqual(
             self.engine.call_log[0],
             ("GET", f"/projects/{self.project}/templates"),
@@ -418,6 +442,31 @@ class TestAggregatesRepeatability(unittest.TestCase):
                 and "card_order" not in self.engine.datasets[(self.project, aggregates.REPORT_ID, spec["id"])]
                 for spec in aggregates.METRICS
             )
+        )
+
+    def test_homepage_datasets_use_complete_latest_snapshot_and_real_values_only(self):
+        bundle = aggregates.build_bundle()
+        commit = next(item for item in bundle["datasets"] if item["id"] == "homepage-commit-activity")
+        snapshot = next(item for item in bundle["datasets"] if item["id"] == "catalog-snapshot")
+
+        self.assertEqual(commit["visual"], "line")
+        self.assertEqual(commit["visual_binding"]["template"], "annotations-chart-line")
+        self.assertEqual(commit["visual_binding"]["version"], 2)
+        self.assertEqual(commit["calculation"]["latest_snapshot"], aggregates.LATEST_SNAPSHOT)
+        self.assertEqual(
+            commit["calculation"]["where"],
+            [
+                {"field": "metric", "op": "eq", "value": "homepage_commits_daily"},
+                {"field": "snapshot_complete", "op": "eq", "value": False},
+                {"field": "availability", "op": "eq", "value": "available"},
+            ],
+        )
+        self.assertEqual(commit["calculation"]["sort"], [{"field": "key"}])
+        self.assertEqual(snapshot["visual"], "horizontal_bar")
+        self.assertEqual(snapshot["calculation"]["latest_snapshot"], aggregates.LATEST_SNAPSHOT)
+        self.assertEqual(
+            snapshot["calculation"]["where"][-1],
+            {"field": "availability", "op": "eq", "value": "available"},
         )
 
     def test_missing_published_visual_template_fails_before_any_catalog_write(self):

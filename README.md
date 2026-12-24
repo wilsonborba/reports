@@ -250,11 +250,14 @@ The approved metric keys are:
 | --- | --- | --- | --- | --- |
 | Domain | `projects_by_status` | status | empty | project count |
 | Domain | `categories_distribution` | category | empty | distinct project count |
+| Domain | `homepage_commits_daily` | UTC date (`YYYY-MM-DD`) | empty | complete 28-day daily commits across API-selected featured repos |
+| Domain | `homepage_catalog_snapshot` | metric label (`Repository stars`, `Open issues`) | empty | current catalog totals from observed GitHub statistics |
 | Domain | `languages_distribution` | primary language | empty | project count |
 | Domain | `project_language_bytes` | GitHub language | project slug | raw bytes; denominator is total language bytes |
 | Wilson | `skill_frequency` | skill | empty | skill occurrences |
 | Wilson | `issuer_counts` | issuer | empty | visible credential count |
 | Wilson | `certification_type_counts` | stored type | empty | visible credential count |
+| Wilson | `role_durations` | role | empty | months |
 
 Reports derives the language percentage as `100 * value / denominator` only when the
 denominator is positive. It keeps integer bytes and the denominator as separate measures,
@@ -262,10 +265,17 @@ and exposes the unrounded numeric percentage with denominator semantics in datas
 metadata. Bytes are not lines of code. Producers send no preformatted percentages or
 synthetic monthly rows.
 
-Reproducible schema, `technical-aggregates` report, and 7 dataset/card definitions live in
-`scripts/catalog/aggregates.py` (`scripts/catalog/populate_aggregates.sh --project <slug>`
+Reproducible schema, `technical-aggregates` report, and 11 dataset/card definitions live in
+`scripts/catalog/aggregates.py` (`scripts/catalog/populate_aggregates.sh --project <slug> --data-tier real`
 or `REPORTS_AGGREGATE_PROJECT`). When no project slug is configured, the initializer
 remains unconfigured and does not assume a deployed project slug.
+
+Domain homepage consumer contracts under `technical-aggregates`:
+
+- `homepage-commit-activity` (`annotations-chart-line` v2): embed at `/v1/embed/{project}/technical-aggregates/homepage-commit-activity`, full view at `/v1/menu/{project}/technical-aggregates/homepage-commit-activity`.
+- `categories-distribution` (`horizontal_bar` v1): embed at `/v1/embed/{project}/technical-aggregates/categories-distribution`, full view at `/v1/menu/{project}/technical-aggregates/categories-distribution`.
+- `language-bytes-share` (`donut` v1): embed at `/v1/embed/{project}/technical-aggregates/language-bytes-share`, full view at `/v1/menu/{project}/technical-aggregates/language-bytes-share`.
+- `catalog-snapshot` (`horizontal_bar` v1): embed at `/v1/embed/{project}/technical-aggregates/catalog-snapshot`, full view at `/v1/menu/{project}/technical-aggregates/catalog-snapshot`.
 
 ## Frontend observability
 
