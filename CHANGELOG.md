@@ -2,6 +2,19 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.5.1] - 2026-12-24
+
+### Features
+
+- *(catalog)* Publish homepage commit activity and catalog snapshot cards (#77)
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.5.0 into development
+- *(gitflow)* Back-merge v3.5.0 into feature/main
+- *(gitflow)* Integrate homepage Reports cards into feature/main (#77)
+- *(gitflow)* Promote feature/main to development for v3.5.1
+
 ## [3.5.0] - 2026-12-19
 
 ### Features
