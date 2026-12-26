@@ -96,6 +96,20 @@ pub struct DomainProjectLanguageSnapshot {
     pub observed_at: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DomainCatalogSnapshotRow {
+    pub key: String,
+    pub value: i64,
+    pub availability: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DomainDailyCommitRow {
+    pub key: String,
+    pub value: i64,
+    pub availability: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DomainAggregateInputs {
     pub projects_by_status: BTreeMap<String, i64>,
@@ -103,6 +117,10 @@ pub struct DomainAggregateInputs {
     pub languages_distribution: BTreeMap<String, i64>,
     pub project_languages: Vec<DomainProjectLanguageSnapshot>,
     pub project_count: usize,
+    #[serde(default)]
+    pub catalog_snapshot_rows: Vec<DomainCatalogSnapshotRow>,
+    #[serde(default)]
+    pub homepage_commits_daily: Vec<DomainDailyCommitRow>,
     #[serde(default)]
     pub source_observed_at: Option<String>,
 }
@@ -519,6 +537,90 @@ fn latest_observed_at(snapshots: &[DomainProjectLanguageSnapshot]) -> Option<Str
         .map(|dt| dt.to_rfc3339())
 }
 
+async fn fetch_optional_json(
+    client: &reqwest::Client,
+    url: &str,
+    label: &str,
+) -> Result<Option<Value>, ReportError> {
+    match get_json_bounded(client, url, label, DEFAULT_HTTP_ATTEMPTS).await {
+        Ok(value) => Ok(Some(value)),
+        Err(ReportError::Unavailable(msg)) if msg.contains("404") => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+fn parse_catalog_snapshot_rows(data: &Value) -> Vec<DomainCatalogSnapshotRow> {
+    let mut out = Vec::new();
+    if let Some(rows) = data.get("rows").and_then(Value::as_array) {
+        for row in rows {
+            if row.get("metric").and_then(Value::as_str) != Some("homepage_catalog_snapshot") {
+                continue;
+            }
+            let Some(key) = text(row, "key") else {
+                continue;
+            };
+            let Some(value) = row.get("value").and_then(Value::as_i64).filter(|n| *n >= 0) else {
+                continue;
+            };
+            let availability = text(row, "availability").unwrap_or_else(|| "unavailable".into());
+            out.push(DomainCatalogSnapshotRow {
+                key,
+                value,
+                availability,
+            });
+        }
+    }
+    if out.is_empty() {
+        if let Some(summary) = data.get("summary").and_then(Value::as_object) {
+            for (field, label) in [
+                ("repository_stars", "Repository stars"),
+                ("open_issues", "Open issues"),
+            ] {
+                if let Some(entry) = summary.get(field).and_then(Value::as_object) {
+                    let availability = entry
+                        .get("availability")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unavailable")
+                        .to_string();
+                    let value = entry
+                        .get("value")
+                        .and_then(Value::as_i64)
+                        .filter(|n| *n >= 0)
+                        .unwrap_or(0);
+                    out.push(DomainCatalogSnapshotRow {
+                        key: label.to_string(),
+                        value,
+                        availability,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+fn parse_homepage_commits_daily(data: &Value) -> Vec<DomainDailyCommitRow> {
+    let Some(rows) = data.get("daily_commits").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(key) = text(row, "key") else {
+            continue;
+        };
+        let Some(value) = row.get("value").and_then(Value::as_i64).filter(|n| *n >= 0) else {
+            continue;
+        };
+        let availability = text(row, "availability").unwrap_or_else(|| "unavailable".into());
+        out.push(DomainDailyCommitRow {
+            key,
+            value,
+            availability,
+        });
+    }
+    out
+}
+
 #[async_trait]
 impl DomainSource for HttpDomain {
     async fn list_projects(&self) -> Result<Vec<DomainProject>, ReportError> {
@@ -549,17 +651,42 @@ impl DomainSource for HttpDomain {
 
     async fn aggregate_inputs(&self) -> Result<DomainAggregateInputs, ReportError> {
         let landing_url = format!("{}/landing", self.base_url);
-        let landing_body = get_json_bounded(
-            &self.client,
-            &landing_url,
-            "domain_api landing",
-            DEFAULT_HTTP_ATTEMPTS,
-        )
-        .await?;
+        let catalog_url = format!("{}/landing/catalog-snapshot", self.base_url);
+        let commits_url = format!("{}/landing/commits-over-time", self.base_url);
+        let (landing_res, catalog_res, commits_res) = tokio::join!(
+            get_json_bounded(
+                &self.client,
+                &landing_url,
+                "domain_api landing",
+                DEFAULT_HTTP_ATTEMPTS,
+            ),
+            fetch_optional_json(&self.client, &catalog_url, "domain_api catalog-snapshot"),
+            fetch_optional_json(&self.client, &commits_url, "domain_api commits-over-time"),
+        );
+        let landing_body = landing_res?;
         let landing_data = landing_body.get("data").unwrap_or(&Value::Null);
         let projects_by_status = parse_count_map(landing_data, "projects_by_status")?;
         let categories_distribution = parse_count_map(landing_data, "categories_distribution")?;
         let languages_distribution = parse_count_map(landing_data, "languages_distribution")?;
+
+        let catalog_snapshot_rows = match catalog_res {
+            Ok(Some(body)) => parse_catalog_snapshot_rows(body.get("data").unwrap_or(&Value::Null)),
+            Ok(None) => Vec::new(),
+            Err(err) => {
+                tracing::warn!("Optional domain_api catalog-snapshot fetch failed: {}", err);
+                Vec::new()
+            }
+        };
+        let homepage_commits_daily = match commits_res {
+            Ok(Some(body)) => {
+                parse_homepage_commits_daily(body.get("data").unwrap_or(&Value::Null))
+            }
+            Ok(None) => Vec::new(),
+            Err(err) => {
+                tracing::warn!("Optional domain_api commits-over-time fetch failed: {}", err);
+                Vec::new()
+            }
+        };
 
         let slugs = self
             .collect_paginated_slugs(PROJECT_PAGE_LIMIT, MAX_PROJECT_PAGES)
@@ -598,6 +725,8 @@ impl DomainSource for HttpDomain {
             languages_distribution,
             project_count,
             project_languages,
+            catalog_snapshot_rows,
+            homepage_commits_daily,
             source_observed_at,
         })
     }
