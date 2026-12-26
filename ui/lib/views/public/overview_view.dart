@@ -1,10 +1,12 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
-import '../../services/auth_service.dart';
-import '../../services/session_store.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/config.dart';
 import '../../l10n/strings.dart';
 import '../../routes.dart';
+import '../../services/auth_service.dart';
+import '../../services/session_store.dart';
 import '../../themes/report_palette.dart';
 import '../../widgets/catalog/catalog_widgets.dart';
 import '../../widgets/public/code_panel.dart';
@@ -45,7 +47,7 @@ const String ingestionEnvelopeJson = '''{
 
 /// Overview of the public site (/v1/home): Reports and the projects
 /// from the catalog API, the five fields of data work, the ingestion envelope and the
-/// next steps. Layout after the IBM solutions page.
+/// next steps. Preserves 100% of data engineering and statistical overview content.
 class OverviewView extends StatelessWidget {
   const OverviewView({super.key});
 
@@ -53,27 +55,27 @@ class OverviewView extends StatelessWidget {
     FlowStep(
       context.tr('pub_flow_sources'),
       context.tr('pub_flow_sources_d'),
-      Icons.sensors_rounded,
+      AsodyaIcons.apps,
     ),
     FlowStep(
       context.tr('pub_flow_ingest'),
       context.tr('pub_flow_ingest_d'),
-      Icons.input_rounded,
+      AsodyaIcons.upload,
     ),
     FlowStep(
       context.tr('pub_flow_lake'),
       context.tr('pub_flow_lake_d'),
-      Icons.storage_rounded,
+      AsodyaIcons.data,
     ),
     FlowStep(
       context.tr('pub_flow_models'),
       context.tr('pub_flow_models_d'),
-      Icons.hub_outlined,
+      AsodyaIcons.layers,
     ),
     FlowStep(
       context.tr('pub_flow_reports'),
       context.tr('pub_flow_reports_d'),
-      Icons.insert_chart_outlined_rounded,
+      AsodyaIcons.chartBar,
     ),
   ];
 
@@ -82,13 +84,17 @@ class OverviewView extends StatelessWidget {
     return PublicPage(
       sections: (context, data) {
         final p = context.palette;
+        final tokens = AsodyaThemeExtension.of(context).colors;
+        final topicAccents = <Color>[
+          tokens.brandPurple,
+          tokens.brandCyan,
+          tokens.brandGreen,
+        ];
         return [
           PublicHero(
             eyebrow: context.tr('pub_home_eyebrow'),
             title: context.tr('pub_home_title'),
             lead: context.tr('pub_home_lead'),
-            // One primary action and the session action. Projects and science have their
-            // tabs and their sections further down this page.
             actions: [
               track(
                 'public.overview.reports',
@@ -100,7 +106,6 @@ class OverviewView extends StatelessWidget {
               ),
               const _SessionAction(),
             ],
-            // The data path, then the kind of chart that the reports show at its end.
             visual: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -121,12 +126,12 @@ class OverviewView extends StatelessWidget {
                 ),
                 if (data.projectsFailed)
                   StateMessage(
-                    icon: Icons.cloud_off_rounded,
+                    visualState: AsodyaVisualState.offline,
                     title: context.tr('error_loading'),
                   )
                 else if (data.projects.isEmpty)
                   StateMessage(
-                    icon: Icons.folder_off_outlined,
+                    visualState: AsodyaVisualState.emptyProjects,
                     title: context.tr('no_projects'),
                   )
                 else
@@ -136,18 +141,8 @@ class OverviewView extends StatelessWidget {
                       for (final pr in data.projects)
                         PublicCard(
                           key: Key('home_project_${pr.slug}'),
-                          top: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Container(
-                                height: 3,
-                                width: 48,
-                                color: projectAccent(context, pr.slug),
-                              ),
-                              const SizedBox(height: 20),
-                              ProjectLogo(project: pr, height: 36),
-                            ],
-                          ),
+                          accentColor: projectAccent(context, pr.slug),
+                          top: ProjectLogo(project: pr, height: 36),
                           label: context.tr('pub_project_label'),
                           title: pr.name,
                           text: pr.tagline.isEmpty ? null : pr.tagline,
@@ -155,8 +150,8 @@ class OverviewView extends StatelessWidget {
                               ? context.tr('pub_learn_more')
                               : context.tr('pub_visit_website'),
                           linkIcon: pr.websiteUrl == null
-                              ? Icons.arrow_forward_rounded
-                              : Icons.open_in_new_rounded,
+                              ? AsodyaIcons.arrowRight
+                              : AsodyaIcons.externalLink,
                           onTap: pr.websiteUrl == null
                               ? () => context.go(AppRoutes.homeProjects)
                               : () => openPublicLink(pr.websiteUrl!),
@@ -181,11 +176,7 @@ class OverviewView extends StatelessWidget {
                     for (var i = 0; i < scienceTopics.length; i++)
                       PublicCard(
                         key: Key('home_topic_${scienceTopics[i].$1}'),
-                        top: Container(
-                          height: 3,
-                          width: 48,
-                          color: p.seriesAt(i + 1),
-                        ),
+                        accentColor: topicAccents[i % topicAccents.length],
                         label: '0${i + 1}',
                         title: context.tr(scienceTopics[i].$2),
                         text: context.tr('${scienceTopics[i].$2}_short'),
@@ -316,7 +307,7 @@ class OverviewView extends StatelessWidget {
   }
 }
 
-/// "Take the next step" band shared by the public pages: reports and contact.
+/// "Take the next step" band shared by the public pages: reports and Support/Contact.
 List<Widget> nextStepBand(BuildContext context) => [
   CtaBand(
     title: context.tr('pub_cta_title'),
@@ -324,24 +315,23 @@ List<Widget> nextStepBand(BuildContext context) => [
     items: [
       CtaItem(
         key: const Key('cta_reports'),
-        icon: Icons.insert_chart_outlined_rounded,
+        icon: AsodyaIcons.chartBar,
         title: context.tr('pub_cta_reports_title'),
         text: context.tr('pub_cta_reports_text'),
         onTap: () => context.go(AppRoutes.menu),
       ),
       CtaItem(
         key: const Key('cta_contact'),
-        icon: Icons.mail_outline_rounded,
+        icon: AsodyaIcons.support,
         title: context.tr('pub_nav_contact'),
         text: context.tr('pub_cta_contact_text'),
-        onTap: () => context.go(AppRoutes.homeContact),
+        onTap: () => openPublicLink(ReportsConfig.supportAppUrl),
       ),
     ],
   ),
 ];
 
-/// Sign in of a guest, as the ghost button next to the hero action. A signed-in user logs
-/// out from the top bar.
+/// Sign in of a guest, as the ghost button next to the hero action.
 class _SessionAction extends StatelessWidget {
   const _SessionAction();
 
@@ -360,7 +350,7 @@ class _SessionAction extends StatelessWidget {
             key: const Key('home_sign_in'),
             label: context.tr('sign_in'),
             kind: ButtonKind.ghost,
-            icon: Icons.login_rounded,
+            icon: AsodyaIcons.login,
             onPressed: () =>
                 AuthService.instance.signIn(returnTo: AppRoutes.menu),
           ),

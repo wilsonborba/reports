@@ -4,7 +4,7 @@ import '../../core/tracking_manifest.dart';
 import '../../l10n/strings.dart';
 import 'top_bar.dart';
 
-/// Maps the existing shared header without changing its widgets or design.
+/// Maps the shared header controls cleanly onto the ScreenTrail tracking manifest.
 class ReportsTrackingRoot extends StatelessWidget {
   const ReportsTrackingRoot({
     super.key,
@@ -17,6 +17,8 @@ class ReportsTrackingRoot extends StatelessWidget {
   Widget build(BuildContext context) {
     final aliases = <String, TrailElement>{
       for (final tab in TopBar.tabs)
+        context.tr(tab.labelKey): reportElements['shell.navigation.${tab.id}']!,
+      for (final tab in TopBar.drawerSubTabs)
         context.tr(tab.labelKey): reportElements['shell.navigation.${tab.id}']!,
       'EN': reportElements['shell.language.english']!,
       'PT': reportElements['shell.language.portuguese']!,

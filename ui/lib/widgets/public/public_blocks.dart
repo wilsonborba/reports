@@ -1,14 +1,18 @@
+import 'dart:math' as math;
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import '../../themes/report_palette.dart';
 import 'public_layout.dart';
 import 'public_motion.dart';
 
-/// Building blocks of the public pages, after the IBM solutions page structure: hero,
-/// section heading, cards in a grid, call to action band and statistic band. Flat Carbon
-/// style (square corners, no shadows), palette tokens only, Ubuntu Sans fonts.
+/// Building blocks of the public pages aligned with Asodya v3:
+/// - Calm Fluent geometry (`6px` controls, `8px` cards) with crisp `1px` borders.
+/// - Strict `0px` straight corners on any edge carrying a colored accent stripe (`AS3.RULE.02`).
+/// - Fixed intrinsic card proportions on wide desktops (`AS3.RULE.01`).
+/// - Compiled Adobe Spectrum 2 icons (`AsodyaIcon`).
 
-/// Small label above a title (Carbon eyebrow).
+/// Small label above a title (eyebrow).
 class Eyebrow extends StatelessWidget {
   final String text;
 
@@ -164,7 +168,8 @@ class SectionHeading extends StatelessWidget {
   }
 }
 
-/// Grid of equal-height cards. Columns: 1 on phones, 2 on tablets, [columns] on desktops.
+/// Grid of equal-height cards enforcing no-stretch desktop proportions (`AS3.RULE.01`).
+/// Columns: 1 on phones, 2 on tablets, [columns] on desktops.
 class CardGrid extends StatelessWidget {
   final List<Widget> children;
   final int columns;
@@ -184,44 +189,54 @@ class CardGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cols = columnsFor(PublicLayout.width(context), columns);
-    final rows = <Widget>[];
-    for (var i = 0; i < children.length; i += cols) {
-      final cells = <Widget>[];
-      for (var c = 0; c < cols; c++) {
-        if (c > 0) cells.add(SizedBox(width: gap));
-        final index = i + c;
-        cells.add(
-          Expanded(
-            child: index < children.length
-                ? Reveal(
-                    delay: Duration(milliseconds: 80 * c),
-                    child: children[index],
-                  )
-                : const SizedBox.shrink(),
-          ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final rawCellWidth =
+            (constraints.maxWidth - (cols - 1) * gap) / cols;
+        final maxCardWidth = PublicLayout.width(context) >= PublicLayout.md
+            ? AsodyaSpacing.cardDefaultMaxWidth
+            : double.infinity;
+        final cellWidth = math.min(rawCellWidth, maxCardWidth);
+        final rows = <Widget>[];
+        for (var i = 0; i < children.length; i += cols) {
+          final cells = <Widget>[];
+          for (var c = 0; c < cols; c++) {
+            if (c > 0) cells.add(SizedBox(width: gap));
+            final index = i + c;
+            cells.add(
+              SizedBox(
+                width: cellWidth,
+                child: index < children.length
+                    ? Reveal(
+                        delay: Duration(milliseconds: 80 * c),
+                        child: children[index],
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            );
+          }
+          if (rows.isNotEmpty) rows.add(SizedBox(height: gap));
+          rows.add(
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: cells,
+              ),
+            ),
+          );
+        }
+        return Column(
+          key: Key('card_grid_$cols'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: rows,
         );
-      }
-      if (rows.isNotEmpty) rows.add(SizedBox(height: gap));
-      // Every card of a row gets the height of the tallest one (cards keep their link line at the bottom).
-      rows.add(
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: cells,
-          ),
-        ),
-      );
-    }
-    return Column(
-      key: Key('card_grid_$cols'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: rows,
+      },
     );
   }
 }
 
-/// Flat card: label, title, text, optional top visual and a link line at the bottom.
-/// The whole card is the link; hover shows the alternate surface.
+/// Asodya v3 card: label, title, text, optional top visual, optional asymmetric `0px` top
+/// accent stripe (`AS3.RULE.02`), and a link line at the bottom.
 class PublicCard extends StatefulWidget {
   final String? label;
   final String title;
@@ -230,7 +245,8 @@ class PublicCard extends StatefulWidget {
   final VoidCallback? onTap;
   final Widget? top;
   final Widget? bottom;
-  final IconData linkIcon;
+  final AsodyaIconData linkIcon;
+  final Color? accentColor;
 
   const PublicCard({
     super.key,
@@ -241,7 +257,8 @@ class PublicCard extends StatefulWidget {
     this.onTap,
     this.top,
     this.bottom,
-    this.linkIcon = Icons.arrow_forward_rounded,
+    this.linkIcon = AsodyaIcons.arrowRight,
+    this.accentColor,
   });
 
   @override
@@ -254,14 +271,19 @@ class _PublicCardState extends State<PublicCard> {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final card = AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
-      constraints: const BoxConstraints(minHeight: 180),
-      decoration: BoxDecoration(
-        color: _hover ? p.surfaceAlt : publicCardColor(context),
-        borderRadius: BorderRadius.circular(ReportPalette.surfaceRadius),
+    final radius = widget.accentColor == null
+        ? AsodyaRadius.cardBorder
+        : AsodyaRadius.forAccentEdge(
+            AsodyaAccentEdge.top,
+            baseRadius: AsodyaRadius.card,
+          );
+    final inner = Padding(
+      padding: EdgeInsets.fromLTRB(
+        24,
+        widget.accentColor == null ? 24 : 27,
+        24,
+        24,
       ),
-      padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -281,7 +303,7 @@ class _PublicCardState extends State<PublicCard> {
             widget.title,
             style: TextStyle(
               fontSize: 20,
-              fontWeight: FontWeight.w400,
+              fontWeight: FontWeight.w500,
               color: p.textPrimary,
               height: 1.3,
             ),
@@ -316,12 +338,43 @@ class _PublicCardState extends State<PublicCard> {
                 AnimatedSlide(
                   duration: const Duration(milliseconds: 150),
                   offset: Offset(_hover ? 0.25 : 0, 0),
-                  child: Icon(widget.linkIcon, size: 18, color: p.textPrimary),
+                  child: AsodyaIcon(
+                    widget.linkIcon,
+                    size: 16,
+                    color: p.textPrimary,
+                  ),
                 ),
               ],
             ),
           ],
         ],
+      ),
+    );
+
+    final card = AnimatedContainer(
+      duration: const Duration(milliseconds: 120),
+      constraints: const BoxConstraints(minHeight: 180),
+      decoration: BoxDecoration(
+        color: _hover ? p.surfaceAlt : publicCardColor(context),
+        borderRadius: radius,
+        border: Border.all(color: p.border),
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: widget.accentColor == null
+            ? inner
+            : Stack(
+                children: [
+                  inner,
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: AsodyaRadius.accentStripeThickness,
+                    child: ColoredBox(color: widget.accentColor!),
+                  ),
+                ],
+              ),
       ),
     );
     if (widget.onTap == null) return card;
@@ -332,7 +385,7 @@ class _PublicCardState extends State<PublicCard> {
         InkWell(
           onTap: widget.onTap,
           onHover: (h) => setState(() => _hover = h),
-          borderRadius: BorderRadius.circular(ReportPalette.surfaceRadius),
+          borderRadius: radius,
           child: card,
         ),
       ),
@@ -340,80 +393,84 @@ class _PublicCardState extends State<PublicCard> {
   }
 }
 
-/// Emphasis of a public page button (Carbon): one primary per page, tertiary for other
+/// Emphasis of a public page button: one primary per page, tertiary for other
 /// positive actions, ghost for the least pronounced ones.
 enum ButtonKind { primary, tertiary, ghost }
 
-/// Button of the public pages, with an icon after the label.
+/// Button of the public pages, with a Spectrum 2 icon after the label.
 class PublicButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
   final ButtonKind kind;
-  final IconData icon;
+  final AsodyaIconData icon;
 
   const PublicButton({
     super.key,
     required this.label,
     required this.onPressed,
     this.kind = ButtonKind.primary,
-    this.icon = Icons.arrow_forward_rounded,
+    this.icon = AsodyaIcons.arrowRight,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    const padding = EdgeInsets.symmetric(horizontal: 20, vertical: 18);
-    final label = Text(this.label);
-    final icon = Icon(this.icon, size: 18);
+    const padding = EdgeInsets.symmetric(horizontal: 20, vertical: 16);
+    const shape = RoundedRectangleBorder(
+      borderRadius: AsodyaRadius.controlBorder,
+    );
+    final labelWidget = Text(label);
     return switch (kind) {
       ButtonKind.primary => FilledButton.icon(
         onPressed: onPressed,
         style: FilledButton.styleFrom(
           backgroundColor: p.accent,
           foregroundColor: p.onAccent,
+          shape: shape,
           padding: padding,
         ),
         iconAlignment: IconAlignment.end,
-        icon: icon,
-        label: label,
+        icon: AsodyaIcon(icon, size: 16, color: p.onAccent),
+        label: labelWidget,
       ),
-      // Tertiary: outline and text in the interactive color.
       ButtonKind.tertiary => OutlinedButton.icon(
         onPressed: onPressed,
         style: OutlinedButton.styleFrom(
           padding: padding,
+          shape: shape,
           foregroundColor: p.accent,
           side: BorderSide(color: p.accent),
         ),
         iconAlignment: IconAlignment.end,
-        icon: icon,
-        label: label,
+        icon: AsodyaIcon(icon, size: 16, color: p.accent),
+        label: labelWidget,
       ),
       ButtonKind.ghost => TextButton.icon(
         onPressed: onPressed,
         style: TextButton.styleFrom(
           padding: padding,
+          shape: shape,
           foregroundColor: p.accent,
         ),
         iconAlignment: IconAlignment.end,
-        icon: icon,
-        label: label,
+        icon: AsodyaIcon(icon, size: 16, color: p.accent),
+        label: labelWidget,
       ),
     };
   }
 }
 
-/// Text link with an arrow (Carbon link with icon).
+/// Text link with a Spectrum 2 arrow icon.
 class ArrowLink extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
-  final IconData icon;
+  final AsodyaIconData icon;
 
   const ArrowLink({
     super.key,
     required this.label,
     required this.onTap,
-    this.icon = Icons.arrow_forward_rounded,
+    this.icon = AsodyaIcons.arrowRight,
   });
 
   @override
@@ -426,7 +483,7 @@ class ArrowLink extends StatelessWidget {
         'public.link.open',
         InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
+          borderRadius: AsodyaRadius.controlBorder,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Row(
@@ -447,7 +504,7 @@ class ArrowLink extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 6),
-                Icon(icon, size: 16, color: color),
+                AsodyaIcon(icon, size: 15, color: color),
               ],
             ),
           ),
@@ -459,7 +516,7 @@ class ArrowLink extends StatelessWidget {
 
 /// One item of a call to action band.
 class CtaItem {
-  final IconData icon;
+  final AsodyaIconData icon;
   final String title;
   final String text;
   final VoidCallback onTap;
@@ -531,7 +588,7 @@ class CtaBand extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      Icon(item.icon, size: 28, color: p.textPrimary),
+                      AsodyaIcon(item.icon, size: 24, color: p.textPrimary),
                       const SizedBox(width: 20),
                       Expanded(
                         child: Column(
@@ -557,9 +614,9 @@ class CtaBand extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 12),
-                      Icon(
-                        Icons.arrow_forward_rounded,
-                        size: 20,
+                      AsodyaIcon(
+                        AsodyaIcons.arrowRight,
+                        size: 18,
                         color: p.textPrimary,
                       ),
                     ],
@@ -591,7 +648,8 @@ class CtaBand extends StatelessWidget {
   }
 }
 
-/// Statistic band: large light numbers or short words with a label under each.
+/// Statistic band: large light numbers or short words with an asymmetric `0px` top
+/// accent stripe (`AS3.RULE.02`) using locked Asodya v3 brand hues (no Orange).
 class StatBand extends StatelessWidget {
   final List<(String value, String label)> items;
 
@@ -600,50 +658,77 @@ class StatBand extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final tokens = AsodyaThemeExtension.of(context).colors;
+    final brandAccents = <Color>[
+      tokens.brandPurple,
+      tokens.brandGreen,
+      tokens.brandCyan,
+    ];
     final cols = CardGrid.columnsFor(
       PublicLayout.width(context),
       items.length.clamp(1, 4),
+    );
+    final radius = AsodyaRadius.forAccentEdge(
+      AsodyaAccentEdge.top,
+      baseRadius: AsodyaRadius.card,
     );
     return LayoutBuilder(
       builder: (context, c) {
         final w = (c.maxWidth - (cols - 1) * 16) / cols;
         return Wrap(
           spacing: 16,
-          runSpacing: 24,
+          runSpacing: 20,
           children: [
             for (final (i, (value, label)) in items.indexed)
               SizedBox(
                 width: w,
                 child: Container(
-                  padding: const EdgeInsets.only(top: 16),
-                  // One asodya.com color per statistic, on the rail; the number keeps the text color.
                   decoration: BoxDecoration(
-                    border: Border(
-                      top: BorderSide(color: p.seriesAt(i + 1), width: 3),
-                    ),
+                    color: p.surface,
+                    borderRadius: radius,
+                    border: Border.all(color: p.border),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        value,
-                        style: TextStyle(
-                          fontSize: 40,
-                          fontWeight: FontWeight.w300,
-                          color: p.textPrimary,
-                          height: 1.1,
+                  child: ClipRRect(
+                    borderRadius: radius,
+                    child: Stack(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 19, 16, 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                value,
+                                style: TextStyle(
+                                  fontSize: 40,
+                                  fontWeight: FontWeight.w300,
+                                  color: p.textPrimary,
+                                  height: 1.1,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                label,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: p.textMuted,
+                                  height: 1.45,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: p.textMuted,
-                          height: 1.45,
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          height: AsodyaRadius.accentStripeThickness,
+                          child: ColoredBox(
+                            color: brandAccents[i % brandAccents.length],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -693,7 +778,7 @@ class SplitBlock extends StatelessWidget {
   }
 }
 
-/// Line with a check mark (short list of facts).
+/// Line with a Spectrum 2 check mark (short list of facts).
 class CheckLine extends StatelessWidget {
   final String text;
 
@@ -707,7 +792,10 @@ class CheckLine extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.check_rounded, size: 18, color: p.textPrimary),
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: AsodyaIcon(AsodyaIcons.check, size: 16, color: p.accent),
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
