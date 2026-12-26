@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 import '../l10n/strings.dart';
 import '../layouts/report_layout.dart';
 import '../models/report.dart';
+import '../services/api_client.dart';
 import '../services/catalog_service.dart';
 import '../services/report_service.dart';
 import '../themes/catalog_brands.dart';
@@ -21,9 +24,36 @@ class EmbedView extends StatefulWidget {
 class _EmbedViewState extends State<EmbedView> {
   late final service=ReportService(ReportService.instance.api,publicOnly:true);
   late Future<ReportView> report = load();
+
+  Future<void> _loadOptionalProjectBrand() async {
+    try {
+      await CatalogService.instance.project(
+        widget.project,
+        lang: widget.language,
+      );
+    } catch (_) {
+      // Optional branding lookup; fallback theme handles missing tokens cleanly.
+    }
+  }
+
   Future<ReportView> load({bool force = false}) async {
-    await CatalogService.instance.project(widget.project,lang:widget.language);
-    return service.report(widget.project,widget.report,lang:widget.language,forceRefresh:force);
+    unawaited(_loadOptionalProjectBrand());
+    try {
+      return await service.report(
+        widget.project,
+        widget.report,
+        lang: widget.language,
+        forceRefresh: force,
+      );
+    } on ApiException catch (e) {
+      if (e.status != 0) rethrow;
+      return service.report(
+        widget.project,
+        widget.report,
+        lang: widget.language,
+        forceRefresh: true,
+      );
+    }
   }
   @override
   void didUpdateWidget(EmbedView oldWidget) {

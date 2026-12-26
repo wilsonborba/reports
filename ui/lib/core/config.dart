@@ -57,7 +57,7 @@ class ReportsConfig {
 
   static const String appVersion = String.fromEnvironment(
     'APP_VERSION',
-    defaultValue: '3.6.0',
+    defaultValue: '3.6.1',
   );
 
   /// Canonical Asodya central portal and legal URLs.
