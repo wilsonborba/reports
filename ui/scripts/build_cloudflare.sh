@@ -4,7 +4,7 @@ set -euo pipefail
 UI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 API_BASE_URL="${API_BASE_URL:-https://api.asodya.com/apps/reports/v1}"
 BUILD_NUMBER="${BUILD_NUMBER:-$(date +%Y%m%d%H%M%S)}"
-BUILD_NAME="${BUILD_NAME:-3.5.0}"
+BUILD_NAME="${BUILD_NAME:-3.6.0}"
 DEPLOYED_AT="${BUILD_TIMESTAMP:-$(TZ=Asia/Bangkok date --iso-8601=seconds)}"
 
 FLUTTER_BIN="${FLUTTER_BIN:-$(command -v flutter || true)}"
