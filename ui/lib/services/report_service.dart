@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:reports_view/reports_view.dart' show VisualTemplate;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/report.dart';
 import 'api_client.dart';
@@ -46,13 +49,66 @@ class ReportService {
         session.markExpired();
       }
     }
-    final showcase = Showcase.fromJson(await api.getJson('/projects/$project/showcase/$report', q));
-    final guestKey = 'guest/$project/$report/$lang/${tier ?? ''}';
+    return _loadGuestShowcase(
+      project,
+      report,
+      lang: lang,
+      tier: tier,
+      forceRefresh: forceRefresh,
+    );
+  }
+
+  Future<ReportView> _loadGuestShowcase(
+    String project,
+    String report, {
+    required String lang,
+    String? tier,
+    required bool forceRefresh,
+  }) async {
+    final q = {'lang': lang, 'tier': ?tier};
+    final storageKey = 'showcase_cache:$project:$report:$lang:${tier ?? ''}';
     final now = DateTime.now();
-    _reports[guestKey] = (now, showcase.view);
+    SharedPreferences? prefs;
+    Map<String, dynamic>? showcaseJson;
+    var cachedAt = now;
+
+    try {
+      prefs = await SharedPreferences.getInstance();
+      if (!forceRefresh) {
+        final stored = prefs.getString(storageKey);
+        if (stored != null) {
+          final decoded = jsonDecode(stored) as Map<String, dynamic>;
+          final at = DateTime.fromMillisecondsSinceEpoch(decoded['at'] as int);
+          if (now.difference(at) < ttl) {
+            showcaseJson = Map<String, dynamic>.from(decoded['data'] as Map);
+            cachedAt = at;
+          }
+        }
+      }
+    } catch (_) {
+      // Browser storage can be blocked; the API answers instead.
+    }
+
+    if (showcaseJson == null) {
+      showcaseJson = await api.getJson('/projects/$project/showcase/$report', q);
+      cachedAt = DateTime.now();
+      try {
+        await prefs?.setString(
+          storageKey,
+          jsonEncode({
+            'at': cachedAt.millisecondsSinceEpoch,
+            'data': showcaseJson,
+          }),
+        );
+      } catch (_) {}
+    }
+
+    final showcase = Showcase.fromJson(showcaseJson);
+    final guestKey = 'guest/$project/$report/$lang/${tier ?? ''}';
+    _reports[guestKey] = (cachedAt, showcase.view);
     for (final entry in showcase.pages.entries) {
       final page = await _resolveVisual(entry.value, project, lang);
-      _datasets[_datasetKey('guest', project, report, entry.key, lang, showcaseRows, 0, const {})] = (now, page);
+      _datasets[_datasetKey('guest', project, report, entry.key, lang, showcaseRows, 0, const {})] = (cachedAt, page);
     }
     return showcase.view;
   }
