@@ -473,7 +473,7 @@ class _AvatarAccountMenu extends StatelessWidget {
           onTap: () => controller.isOpen ? controller.close() : controller.open(),
           child: Padding(
             padding: const EdgeInsets.all(3),
-            child: AsodyaUserAvatar(user: user, size: 30),
+            child: ReportsUserAvatar(user: user, size: 30),
           ),
         ),
       ),

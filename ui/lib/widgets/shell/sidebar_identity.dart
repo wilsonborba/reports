@@ -107,7 +107,7 @@ class _IdentityBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final name = user.name.isEmpty ? user.userId : user.name;
-    final avatar = AsodyaUserAvatar(
+    final avatar = ReportsUserAvatar(
       user: user,
       size: 30,
       avatarKey: const Key('identity_avatar'),

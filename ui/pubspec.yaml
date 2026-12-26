@@ -31,7 +31,7 @@ dependencies:
   asodya_ui:
     git:
       url: https://github.com/wilsonborba/asodya_ui.git
-      ref: feature/main
+      ref: v0.1.0
   screen_trail: ^0.1.0
   reports_view:
     git:
