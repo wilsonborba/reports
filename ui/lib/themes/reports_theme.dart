@@ -1,55 +1,79 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 import 'report_palette.dart';
 
-/// Reports fallback theme in the asodya.com colors (domain repository): neon lime with black
-/// in the dark theme, purple with white in the light theme, on the controls only (buttons,
-/// selected tab, links). Charts use soft, varied colors with no blue, so a dashboard does
-/// not repeat the brand colors everywhere; both chart orders pass every dataviz check
-/// (lightness band, colorblind and normal-vision separation).
+/// Reports fallback theme aligned with Asodya v3 tokens (`asodya_ui`): Obsidian and
+/// Ceramic White neutral surfaces with Electric Purple, Fluorescent Green (Forest Emerald
+/// in Light Mode), and Cyber Cyan brand accents. Orange is strictly confined to the
+/// semantic warning status color and is never used as a brand color.
 class ReportsTheme {
-  static const neonPurple = Color(0xFF8C52FF);
-  static const neonLime = Color(0xFF6EFF00);
-  static const neonCyan = Color(0xFF00E5FF);
+  static const neonPurple = AsodyaColors.brandPurpleDark;
+  static const neonLime = AsodyaColors.brandGreenDark;
+  static const neonCyan = AsodyaColors.brandCyanDark;
 
-  static ReportPalette palette(Brightness b) => b == Brightness.dark
-      ? const ReportPalette(
-          canvas: Color(0xFF0B0C10),
-          surface: Color(0xFF12151E),
-          surfaceAlt: Color(0xFF1A1E2B),
-          border: Color(0xFF272D3D),
-          textPrimary: Color(0xFFF4F4F5),
-          textMuted: Color(0xFF9CA3AF),
-          accent: neonLime,
-          onAccent: Color(0xFF0B0C10),
-          highlight: Color(0xFFA47BFF),
-          positive: Color(0xFF3FB950),
-          warning: Color(0xFFD4A72C),
-          negative: Color(0xFFF85149),
-          info: Color(0xFF2AA9C2),
-          caution: Color(0xFFDB8B2E),
-          // Soft and varied chart colors (no blue; the brand lime and purple stay on the
-          // controls): orange, cyan, coral, lavender, green, pink, amber, teal.
-          series: [Color(0xFFD95926), Color(0xFF0AA5B8), Color(0xFFE66767), Color(0xFF9085E9), Color(0xFF3F9E1E), Color(0xFFD55181), Color(0xFFC98500), Color(0xFF199E70)],
-          other: Color(0xFF6F6F6F),
-        )
-      : const ReportPalette(
-          canvas: Color(0xFFFFFFFF),
-          surface: Color(0xFFF4F4F5),
-          surfaceAlt: Color(0xFFE9E9EC),
-          border: Color(0xFFE4E4E7),
-          textPrimary: Color(0xFF1E1E1E),
-          textMuted: Color(0xFF52525B),
-          accent: Color(0xFF7C3AED),
-          onAccent: Color(0xFFFFFFFF),
-          highlight: Color(0xFF16A34A),
-          positive: Color(0xFF16A34A),
-          warning: Color(0xFFCA8A04),
-          negative: Color(0xFFDC2626),
-          info: Color(0xFF0891B2),
-          caution: Color(0xFFEA580C),
-          // Soft and varied chart colors (no blue; the brand purple stays on the controls):
-          // orange, teal, green, pink, amber, red, violet, sea green.
-          series: [Color(0xFFEB6834), Color(0xFF0F9FA8), Color(0xFF008300), Color(0xFFE87BA4), Color(0xFFEDA100), Color(0xFFE34948), Color(0xFF6250D6), Color(0xFF1BAF7A)],
-          other: Color(0xFFA8A8A8),
-        );
+  static ReportPalette palette(Brightness b) {
+    if (b == Brightness.dark) {
+      final tokens = AsodyaColors.darkTokens;
+      return ReportPalette(
+        canvas: tokens.canvas,
+        surface: tokens.surfaceL1,
+        surfaceAlt: tokens.surfaceL2,
+        border: tokens.border,
+        textPrimary: tokens.inkPrimary,
+        textMuted: tokens.inkMuted,
+        accent: tokens.brandGreen,
+        onAccent: tokens.onBrandGreen,
+        highlight: tokens.brandPurpleHover,
+        positive: tokens.semantic.success.accent,
+        warning: tokens.semantic.warning.accent,
+        negative: tokens.semantic.danger.accent,
+        info: tokens.semantic.info.accent,
+        caution: tokens.semantic.caution.accent,
+        // Varied, colorblind-safe chart series with zero orange brand hue:
+        // cyan, violet, teal, coral, forest green, magenta, sky, gold.
+        series: const [
+          AsodyaColors.brandCyanDark,
+          AsodyaColors.brandPurpleDarkHover,
+          Color(0xFF199E70),
+          Color(0xFFE66767),
+          Color(0xFF3F9E1E),
+          Color(0xFFD55181),
+          Color(0xFF38BDF8),
+          Color(0xFFFACC15),
+        ],
+        other: const Color(0xFF6F6F6F),
+      );
+    }
+
+    final tokens = AsodyaColors.lightTokens;
+    return ReportPalette(
+      canvas: tokens.canvas,
+      surface: tokens.surfaceL1,
+      surfaceAlt: tokens.surfaceL2,
+      border: tokens.border,
+      textPrimary: tokens.inkPrimary,
+      textMuted: tokens.inkMuted,
+      accent: tokens.brandPurple,
+      onAccent: tokens.onBrandPurple,
+      highlight: tokens.brandGreen,
+      positive: tokens.semantic.success.accent,
+      warning: tokens.semantic.warning.accent,
+      negative: tokens.semantic.danger.accent,
+      info: tokens.semantic.info.accent,
+      caution: tokens.semantic.caution.accent,
+      // Varied, colorblind-safe chart series with zero orange brand hue:
+      // cyan, forest green, teal, rose, indigo, crimson, sea green, ochre.
+      series: const [
+        AsodyaColors.brandCyanLight,
+        AsodyaColors.brandGreenLight,
+        Color(0xFF0F9FA8),
+        Color(0xFFD9468F),
+        Color(0xFF4F46E5),
+        Color(0xFFDC2626),
+        Color(0xFF1BAF7A),
+        Color(0xFFA16207),
+      ],
+      other: const Color(0xFFA8A8A8),
+    );
+  }
 }

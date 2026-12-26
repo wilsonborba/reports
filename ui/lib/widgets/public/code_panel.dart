@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 import '../../themes/report_palette.dart';
 import 'public_motion.dart';
@@ -124,9 +125,10 @@ class CodePanel extends StatelessWidget {
       key: Key('code_panel_${languageName(language).toLowerCase()}'),
       decoration: BoxDecoration(
         color: p.surface,
-        borderRadius: BorderRadius.circular(ReportPalette.surfaceRadius),
+        borderRadius: AsodyaRadius.cardBorder,
         border: Border.all(color: p.border),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),

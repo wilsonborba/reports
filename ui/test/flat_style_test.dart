@@ -1,6 +1,6 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:reports_ui/themes/report_palette.dart';
 import 'package:reports_ui/themes/theme_registry.dart';
 import 'package:reports_ui/widgets/report/section_pills.dart';
 
@@ -23,11 +23,13 @@ void main() {
     expect(decoration.borderRadius, isNull, reason: 'tabs have square corners');
   });
 
-  testWidgets('buttons and menus use the flat control and surface corners', (tester) async {
+  testWidgets('buttons, menus, and dialogs use Asodya v3 corners', (tester) async {
     final theme = ThemeRegistry.theme('cortex', Brightness.dark);
     final shape = theme.filledButtonTheme.style!.shape!.resolve({})! as RoundedRectangleBorder;
-    expect(shape.borderRadius, BorderRadius.circular(ReportPalette.controlRadius));
+    expect(shape.borderRadius, AsodyaRadius.controlBorder);
     final menu = theme.menuTheme.style!.shape!.resolve({})! as RoundedRectangleBorder;
-    expect(menu.borderRadius, BorderRadius.circular(ReportPalette.surfaceRadius));
+    expect(menu.borderRadius, AsodyaRadius.cardBorder);
+    final dialog = theme.dialogTheme.shape! as RoundedRectangleBorder;
+    expect(dialog.borderRadius, AsodyaRadius.modalBorder);
   });
 }

@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -44,6 +45,11 @@ class ScienceView extends StatelessWidget {
                     for (var i = 0; i < scienceContent.length; i++)
                       PublicCard(
                         key: Key('science_topic_${scienceContent[i].id}'),
+                        accentColor: [
+                          AsodyaThemeExtension.of(context).colors.brandPurple,
+                          AsodyaThemeExtension.of(context).colors.brandCyan,
+                          AsodyaThemeExtension.of(context).colors.brandGreen,
+                        ][i % 3],
                         label: '0${i + 1}',
                         title: context.tr(scienceContent[i].titleKey),
                         text: context.tr(scienceContent[i].summaryKey),
@@ -103,7 +109,7 @@ class ScienceTopicView extends StatelessWidget {
     final t = scienceTopic(topic);
     if (t == null) {
       return StateMessage(
-        icon: Icons.search_off_rounded,
+        visualState: AsodyaVisualState.emptySearch,
         title: context.tr('not_found'),
       );
     }

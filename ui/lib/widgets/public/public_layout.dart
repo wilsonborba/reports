@@ -1,15 +1,16 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../services/catalog_service.dart';
 import '../../themes/report_palette.dart';
 
-/// Breakpoints and spacing of the public site (IBM Carbon grid: md 672, lg 1056, max 1584).
+/// Breakpoints and spacing of the public site aligned with Asodya v3 (`AS3.RULE.01`).
 class PublicLayout {
-  static const double md = 672;
-  static const double lg = 1056;
+  static const double md = AsodyaSpacing.tabletMinWidth;
+  static const double lg = AsodyaSpacing.desktopMinWidth;
 
-  /// Widest content column; wider screens keep side margins.
-  static const double maxContent = 1312;
+  /// Widest content column (`1200px` per `AsodyaSpacing.contentMaxWidth`).
+  static const double maxContent = AsodyaSpacing.contentMaxWidth;
 
   static double width(BuildContext context) => MediaQuery.sizeOf(context).width;
 
@@ -41,8 +42,16 @@ class _Band extends InheritedWidget {
   bool updateShouldNotify(_Band old) => old.color != color;
 }
 
-/// Opens a link of the public site: web pages in a new tab, mail and phone links in place.
+/// Injectable external URL launcher for widget tests.
+@visibleForTesting
+Future<void> Function(String url)? publicLinkLauncher;
+
+/// Opens a link of the public site: web pages in a new tab, other links in place.
 Future<void> openPublicLink(String url) async {
+  if (publicLinkLauncher != null) {
+    await publicLinkLauncher!(url);
+    return;
+  }
   final uri = Uri.parse(url);
   final external = uri.scheme == 'http' || uri.scheme == 'https';
   await launchUrl(uri, webOnlyWindowName: external ? '_blank' : '_self');
@@ -52,7 +61,8 @@ Future<void> openPublicLink(String url) async {
 const String openApiPath = '/openapi.json';
 
 /// Absolute URL of an engine path (API docs, OpenAPI file): same origin as the app.
-String engineUrl(String path) => Uri.base.resolve(CatalogService.instance.api.uri(path).toString()).toString();
+String engineUrl(String path) =>
+    Uri.base.resolve(CatalogService.instance.api.uri(path).toString()).toString();
 
 /// Full-width band of a page with a centered content column.
 class PublicSection extends StatelessWidget {
@@ -65,20 +75,31 @@ class PublicSection extends StatelessWidget {
   final bool topBorder;
   final double? vertical;
 
-  const PublicSection({super.key, required this.child, this.background, this.topBorder = false, this.vertical});
+  const PublicSection({
+    super.key,
+    required this.child,
+    this.background,
+    this.topBorder = false,
+    this.vertical,
+  });
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     final phone = PublicLayout.isPhone(context);
     final content = Padding(
-      padding: EdgeInsets.symmetric(horizontal: PublicLayout.gutter(context), vertical: vertical ?? (phone ? 40 : 72)),
-      // The content column always takes the full width up to the maximum, so short blocks stay left.
+      padding: EdgeInsets.symmetric(
+        horizontal: PublicLayout.gutter(context),
+        vertical: vertical ?? (phone ? 40 : 72),
+      ),
       child: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: PublicLayout.maxContent),
-          child: SizedBox(width: double.infinity, child: _Band(color: background ?? p.canvas, child: child)),
+          child: SizedBox(
+            width: double.infinity,
+            child: _Band(color: background ?? p.canvas, child: child),
+          ),
         ),
       ),
     );

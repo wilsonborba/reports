@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -123,10 +124,8 @@ class _ItemShareDialogState extends State<_ItemShareDialog> {
                             value ? 'share_mode_embed' : 'share_mode_link',
                           ),
                           style: OutlinedButton.styleFrom(
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(
-                                ReportPalette.controlRadius,
-                              ),
+                            shape: const RoundedRectangleBorder(
+                              borderRadius: AsodyaRadius.controlBorder,
                             ),
                             backgroundColor: embed == value
                                 ? p.accent
@@ -142,9 +141,10 @@ class _ItemShareDialogState extends State<_ItemShareDialog> {
                             setState(() => embed = value);
                             if (value) load();
                           },
-                          icon: Icon(
-                            value ? Icons.code_rounded : Icons.link_rounded,
-                            size: 18,
+                          icon: AsodyaIcon(
+                            value ? AsodyaIcons.code : AsodyaIcons.link,
+                            size: 16,
+                            color: embed == value ? p.onAccent : p.textPrimary,
                           ),
                           label: Text(
                             context.tr(value ? 'share_embed' : 'share_link'),
@@ -186,9 +186,7 @@ class _ItemShareDialogState extends State<_ItemShareDialog> {
                   decoration: BoxDecoration(
                     color: p.surfaceAlt,
                     border: Border.all(color: p.border),
-                    borderRadius: BorderRadius.circular(
-                      ReportPalette.controlRadius,
-                    ),
+                    borderRadius: AsodyaRadius.controlBorder,
                   ),
                   child: SelectableText(
                     descriptor!['html'],
@@ -217,9 +215,7 @@ class _ItemShareDialogState extends State<_ItemShareDialog> {
                   decoration: BoxDecoration(
                     color: p.surfaceAlt,
                     border: Border.all(color: p.border),
-                    borderRadius: BorderRadius.circular(
-                      ReportPalette.controlRadius,
-                    ),
+                    borderRadius: AsodyaRadius.controlBorder,
                   ),
                   child: SelectableText(
                     widget.url,
@@ -250,9 +246,10 @@ class _ItemShareDialogState extends State<_ItemShareDialog> {
             onPressed: embed
                 ? (descriptor == null ? null : () => copy(descriptor!['html']))
                 : () => copy(widget.url),
-            icon: Icon(
-              embed ? Icons.code_rounded : Icons.link_rounded,
-              size: 18,
+            icon: AsodyaIcon(
+              embed ? AsodyaIcons.code : AsodyaIcons.link,
+              size: 16,
+              color: p.onAccent,
             ),
             label: Text(context.tr(embed ? 'share_embed_copy' : 'share_copy')),
           ),

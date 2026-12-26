@@ -83,10 +83,10 @@ void main() {
     await tester.pumpAndSettle();
     final footer = find.byKey(const Key('public_footer'));
     expect(footer, findsOneWidget);
-    for (final col in ['company', 'projects', 'science', 'developers', 'contact']) {
+    for (final col in ['company', 'projects', 'science', 'developers', 'legal']) {
       expect(find.byKey(Key('footer_$col')), findsOneWidget, reason: col);
     }
-    for (final text in ['Cortex', 'Certifications', 'FSM', 'Statistics', 'Discord', 'LINE']) {
+    for (final text in ['Cortex', 'Certifications', 'FSM', 'Statistics', 'Discord', 'LINE', 'Privacy', 'Terms', 'Consent', 'Support', 'About']) {
       expect(find.descendant(of: footer, matching: find.text(text)), findsOneWidget, reason: text);
     }
     expect(find.descendant(of: footer, matching: find.textContaining('Asodya')), findsWidgets);
