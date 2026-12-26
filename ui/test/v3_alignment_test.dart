@@ -279,7 +279,7 @@ void main() {
       ]);
     });
 
-    testWidgets('AsodyaUserAvatar requests shared /user/avatar/v1/{user_uuid_id}', (tester) async {
+    testWidgets('ReportsUserAvatar requests shared /user/avatar/v1/{user_uuid_id}', (tester) async {
       const user = SessionUser(userId: 'uuid-1234', name: 'Wilson');
       expect(
         ReportsConfig.userAvatarUrl('uuid-1234'),
@@ -289,7 +289,7 @@ void main() {
         MaterialApp(
           theme: ThemeRegistry.theme(null, Brightness.dark),
           home: const Scaffold(
-            body: AsodyaUserAvatar(user: user, avatarKey: Key('shared_avatar')),
+            body: ReportsUserAvatar(user: user, avatarKey: Key('shared_avatar')),
           ),
         ),
       );
@@ -297,7 +297,9 @@ void main() {
       expect((image.image as NetworkImage).url, endsWith('/user/avatar/v1/uuid-1234'));
     });
 
-    test('Rule 29 formatBuildLabel outputs strict single-line v{version} middle-dot ICT format', () {
+    test('Rule 29 formatBuildLabel outputs strict single-line v{version} middle-dot ICT format in pure Dart', () {
+      final buildInfoSource = File('lib/core/build_info.dart').readAsStringSync();
+      expect(buildInfoSource, isNot(contains('package:asodya_ui/')));
       final formatted = formatBuildLabel('3.5.0', '2026-12-27T04:15:09+07:00');
       expect(formatted, 'v3.5.0 \u00B7 2026-12-27 04:15:09 ICT');
       expect(formatted.contains('\n'), isFalse);
@@ -306,6 +308,10 @@ void main() {
             .hasMatch(formatted),
         isFalse,
       );
+      expect(normalizeBuildVersion('v3.5.0'), '3.5.0');
+      for (final bad in ['Release 3.5.0', 'Version 3.5.0', 'Deploy 3.5.0', 'Build 3.5.0']) {
+        expect(() => normalizeBuildVersion(bad), throwsArgumentError);
+      }
     });
 
     test('Rule 30 zero emoji and zero em/en dashes across UI strings', () {

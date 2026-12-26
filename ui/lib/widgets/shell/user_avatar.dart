@@ -3,15 +3,16 @@ import 'package:flutter/material.dart';
 import '../../core/config.dart';
 import '../../services/session_store.dart';
 
-/// Shared Asodya user avatar loaded from `GET /user/avatar/v1/{user_uuid_id}` (`ASB.FINAL`),
-/// falling back cleanly to a high-contrast monogram circle when the user has not uploaded
-/// an avatar or the network image is unavailable.
-class AsodyaUserAvatar extends StatelessWidget {
+/// Shared Asodya user avatar for Reports loaded from
+/// `GET /user/avatar/v1/{user_uuid_id}` (`ASB.FINAL`), falling back cleanly to a
+/// high-contrast monogram circle when the user has not uploaded an avatar or the
+/// network image is unavailable.
+class ReportsUserAvatar extends StatelessWidget {
   final SessionUser user;
   final double size;
   final Key? avatarKey;
 
-  const AsodyaUserAvatar({
+  const ReportsUserAvatar({
     super.key,
     required this.user,
     this.size = 30,
