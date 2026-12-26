@@ -2,6 +2,22 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.6.0] - 2026-12-26
+
+### Features
+
+- *(v3)* Align Reports chrome, tokens, and locked icon with asodya_ui v3
+
+### Bug fixes
+
+- *(ui)* Pin asodya_ui v0.1.0, rename ReportsUserAvatar, and keep build_info pure Dart
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.5.1 into development
+- *(gitflow)* Back-merge v3.5.1 into feature/main
+- *(gitflow)* Promote feature/main to development for v3.6.0
+
 ## [3.5.1] - 2026-12-24
 
 ### Features
