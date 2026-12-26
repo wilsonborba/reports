@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -41,17 +42,23 @@ void main() {
   });
 
   group('Top bar', () {
-    testWidgets('shows the Reports name and Asodya mark, the language switch, the theme switch and no sidebar burger', (tester) async {
+    testWidgets('shows the locked Reports logo and clean title, avatar menu with Profile, Support, theme, language, and no sidebar burger', (tester) async {
       await tester.pumpWidget(_app(const SizedBox()));
       await tester.pumpAndSettle();
       final bar = find.byType(TopBar);
       expect(find.descendant(of: bar, matching: find.text('Reports')), findsOneWidget);
+      expect(find.descendant(of: bar, matching: find.textContaining('Asodya')), findsNothing);
+      final logo = tester.widget<AsodyaLogo>(find.descendant(of: bar, matching: find.byType(AsodyaLogo)));
+      expect(logo.app, AsodyaAppId.reports);
+      expect(find.byIcon(Icons.menu), findsNothing);
+      expect(find.textContaining('Public'), findsNothing);
+      await tester.tap(find.byKey(const Key('top_bar_avatar')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('top_bar_profile')), findsOneWidget);
+      expect(find.byKey(const Key('top_bar_support')), findsOneWidget);
       expect(find.byKey(const Key('lang_en')), findsOneWidget);
       expect(find.byKey(const Key('lang_th')), findsOneWidget);
       expect(find.byKey(const Key('top_bar_theme')), findsOneWidget);
-      expect(find.byIcon(Icons.menu), findsNothing);
-      expect(find.textContaining('Public'), findsNothing);
-      expect(find.descendant(of: bar, matching: find.byType(Image)), findsOneWidget);
     });
 
     testWidgets('the language and theme switches change the whole app', (tester) async {
@@ -60,6 +67,8 @@ void main() {
       await tester.pumpWidget(_app(Builder(builder: (c) => Text(c.tr('menu'))), theme: theme, language: language));
       await tester.pumpAndSettle();
       expect(find.text('Menu'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('top_bar_avatar')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('lang_th')));
       await tester.pumpAndSettle();
       expect(find.text('เมนู'), findsOneWidget);
@@ -99,7 +108,12 @@ void main() {
       await tester.pumpWidget(crumbs(900));
       expect(find.text('Menu'), findsOneWidget);
       expect(find.text('Provider Tokens'), findsOneWidget);
-      expect(find.byIcon(Icons.chevron_right_rounded), findsNWidgets(3));
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is AsodyaIcon && w.icon == AsodyaIcons.chevronRight,
+        ),
+        findsNWidgets(3),
+      );
       final last = find.byKey(const Key('crumb_3'));
       expect(tester.widget(last), isA<Text>());
       expect(find.ancestor(of: find.text('Menu'), matching: find.byType(InkWell)), findsOneWidget);

@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
@@ -71,7 +72,8 @@ class FormulaCard extends StatelessWidget {
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: publicCardColor(context),
-        borderRadius: BorderRadius.circular(ReportPalette.surfaceRadius),
+        borderRadius: AsodyaRadius.cardBorder,
+        border: Border.all(color: p.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -89,7 +91,11 @@ class FormulaCard extends StatelessWidget {
                 ),
               ),
               if (onTap != null)
-                Icon(Icons.arrow_forward_rounded, size: 16, color: p.textMuted),
+                AsodyaIcon(
+                  AsodyaIcons.arrowRight,
+                  size: 15,
+                  color: p.textMuted,
+                ),
             ],
           ),
           Expanded(
@@ -110,7 +116,14 @@ class FormulaCard extends StatelessWidget {
     if (onTap == null) return card;
     return Semantics(
       link: true,
-      child: track('public.formula.open', InkWell(onTap: onTap, child: card)),
+      child: track(
+        'public.formula.open',
+        InkWell(
+          onTap: onTap,
+          borderRadius: AsodyaRadius.cardBorder,
+          child: card,
+        ),
+      ),
     );
   }
 }

@@ -76,7 +76,7 @@ void main() {
       await _open(tester, '/v1/home');
       expect(find.byKey(const Key('guest_prompt')), findsNothing, reason: 'the landing has its own CTA');
       expect(find.byKey(const Key('home_sign_in')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('nav_tab_reports')));
+      await tester.tap(find.byKey(const Key('sub_tab_reports')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('guest_prompt_close')));
       await tester.pumpAndSettle();
@@ -204,12 +204,18 @@ void main() {
       expect(find.text('Show less'), findsOneWidget);
     });
 
-    testWidgets('a signed-in user logs out from the top bar on the public site, the sidebar in the reports', (tester) async {
+    testWidgets('a signed-in user logs out from the avatar menu on the public site, and from the sidebar in the reports', (tester) async {
       api.install();
       await _open(tester, '/v1/home');
-      expect(find.byKey(const Key('top_bar_log_out')), findsOneWidget);
       expect(find.byKey(const Key('home_sign_in')), findsNothing, reason: 'the hero offers sign in to guests only');
-      await tester.tap(find.byKey(const Key('nav_tab_reports')));
+      await tester.tap(find.byKey(const Key('top_bar_avatar')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('top_bar_log_out')), findsOneWidget);
+      await tester.tapAt(const Offset(10, 200));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sub_tab_reports')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('top_bar_avatar')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('top_bar_log_out')), findsNothing);
     });

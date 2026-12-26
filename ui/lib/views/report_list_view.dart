@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -117,15 +118,17 @@ class _ReportListViewState extends State<ReportListView> {
                         key: const Key('report_search'),
                         decoration: InputDecoration(
                           isDense: true,
-                          prefixIcon: const Icon(
-                            Icons.search_rounded,
-                            size: 18,
+                          prefixIcon: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: AsodyaIcon(
+                              AsodyaIcons.search,
+                              size: 16,
+                              color: p.textMuted,
+                            ),
                           ),
                           hintText: context.tr('search_reports'),
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(
-                              ReportPalette.controlRadius,
-                            ),
+                            borderRadius: AsodyaRadius.controlBorder,
                             borderSide: BorderSide(color: p.border),
                           ),
                         ),
@@ -181,7 +184,7 @@ class _ReportListViewState extends State<ReportListView> {
                   final data = snap.data!;
                   if (data.items.isEmpty) {
                     return StateMessage(
-                      icon: Icons.inbox_outlined,
+                      visualState: AsodyaVisualState.analytics,
                       title: context.tr('no_reports'),
                       detail: context.tr('no_reports_detail'),
                     );

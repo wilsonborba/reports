@@ -3,9 +3,9 @@
     "short_name": "Reports",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0F1218",
-    "theme_color": "#0F1218",
-    "description": "Reports — data, metrics and reports for the Asodya ecosystem.",
+    "background_color": "#0B0C10",
+    "theme_color": "#0B0C10",
+    "description": "Reports: data, metrics, and statistical reports for Asodya applications.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

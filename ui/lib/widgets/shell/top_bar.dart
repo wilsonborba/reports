@@ -1,45 +1,87 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import '../../services/session_store.dart';
-import 'session_prompt.dart';
+import '../../core/config.dart';
+import '../../core/tracking_manifest.dart';
 import '../../l10n/strings.dart';
 import '../../routes.dart';
+import '../../services/auth_service.dart';
+import '../../services/session_store.dart';
 import '../../themes/report_palette.dart';
 import '../../themes/theme_controller.dart';
 import '../brand/asodya_brand.dart';
+import '../public/public_layout.dart';
+import 'session_prompt.dart';
+import 'user_avatar.dart';
 
-/// One page of the public site navigation.
+/// One top-level destination in the canonical Asodya v3 public top bar.
 class PublicTab {
   final String id;
   final String route;
   final String labelKey;
+  final String? externalUrl;
 
-  const PublicTab(this.id, this.route, this.labelKey);
+  const PublicTab(
+    this.id,
+    this.route,
+    this.labelKey, {
+    this.externalUrl,
+  });
 
-  /// True when [path] is this page or a page below it (the overview matches itself only).
-  bool matches(String path) => route == AppRoutes.home ? path == route || path == '$route/' : path.startsWith(route);
+  bool get isExternal => externalUrl != null;
+
+  /// True when [path] belongs to this destination.
+  bool matches(String path) {
+    if (isExternal) return false;
+    if (route == AppRoutes.home) {
+      return path == AppRoutes.home ||
+          path.startsWith('${AppRoutes.home}/') ||
+          path == AppRoutes.menu ||
+          path == '${AppRoutes.menu}/';
+    }
+    return path.startsWith(route);
+  }
 }
 
-/// Top bar of every page (Carbon UI shell header): the Asodya mark on the left (opens the
-/// public site), the navigation tabs in the middle (on public pages and the menu hub), the
-/// language and theme switches on the right. Inside a project dashboard (/v1/menu/:project and
-/// below), navigation tabs and the mobile menu panel are omitted. Session: on the public site
-/// a signed-in user gets Log out at the right end; in the report area the sidebar has it.
+/// Canonical Asodya v3 Top Bar (`AS3.NAV.VOCAB`, `R02`, `B06`, `N06`, `R03`):
+/// - Left brand lockup: locked Reports icon + `Reports` title (clicks to `/v1/home`).
+/// - Left-anchored primary public tabs: `Overview`, `About` (`https://asodya.com/about`),
+///   and `Contact` (`https://supports.asodya.com`).
+/// - Calm right-side controls: primary CTA (`Sign In` when logged out on public pages +
+///   compact preferences menu), or shared user Avatar menu (`Profile`, `Support`,
+///   Theme, Language, `Log out`) when signed in.
+/// - Mobile (`< 768px`): clean full-screen drawer with explicit `X` close control.
 class TopBar extends StatelessWidget implements PreferredSizeWidget {
   const TopBar({super.key});
 
-  static const double height = 52;
+  static const double height = AsodyaSpacing.topBarHeight;
 
-  /// Narrowest screen that shows the tabs in the bar; narrower screens use the menu button.
-  static const double tabsMinWidth = 1100;
+  /// Breakpoint where left-anchored primary tabs show inline in the top bar.
+  static const double tabsMinWidth = 768;
 
   static const List<PublicTab> tabs = [
+    PublicTab('overview', AppRoutes.home, 'pub_nav_overview'),
+    PublicTab(
+      'about',
+      ReportsConfig.aboutUrl,
+      'pub_nav_about',
+      externalUrl: ReportsConfig.aboutUrl,
+    ),
+    PublicTab(
+      'contact',
+      ReportsConfig.supportUrl,
+      'pub_nav_contact',
+      externalUrl: ReportsConfig.supportUrl,
+    ),
+  ];
+
+  /// Internal Reports sub-destinations exposed inside the mobile drawer.
+  static const List<PublicTab> drawerSubTabs = [
     PublicTab('overview', AppRoutes.home, 'pub_nav_overview'),
     PublicTab('projects', AppRoutes.homeProjects, 'pub_nav_projects'),
     PublicTab('reports', AppRoutes.menu, 'pub_nav_reports'),
     PublicTab('science', AppRoutes.homeScience, 'pub_nav_science'),
     PublicTab('architecture', AppRoutes.homeArchitecture, 'pub_nav_architecture'),
-    PublicTab('contact', AppRoutes.homeContact, 'pub_nav_contact'),
   ];
 
   @override
@@ -49,62 +91,45 @@ class TopBar extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     final router = GoRouter.maybeOf(context);
     if (router == null) return _bar(context, '');
-    // The bar is a constant widget: it listens to the router to mark the current tab.
     return ListenableBuilder(
-      listenable: router.routerDelegate,
+      listenable: Listenable.merge([
+        router.routerDelegate,
+        SessionStore.instance,
+      ]),
       builder: (context, _) => _bar(context, router.state.uri.path),
     );
   }
 
   Widget _bar(BuildContext context, String path) {
     final p = context.palette;
-    final theme = ThemeScope.of(context);
-    final lang = LanguageScope.of(context);
-    final wide = MediaQuery.sizeOf(context).width >= tabsMinWidth;
-    final compact = MediaQuery.sizeOf(context).width < 520;
-    final name = Align(
-      alignment: Alignment.centerLeft,
-      child: Semantics(
-        link: true,
-        child: InkWell(
-          key: const Key('top_bar_home'),
-          borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
-          onTap: () => context.go(AppRoutes.home),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-            child: AsodyaBrand(showName: !compact),
-          ),
+    final width = MediaQuery.sizeOf(context).width;
+    final wide = width >= tabsMinWidth;
+    final compact = width < 480;
+    final inDashboard =
+        path.startsWith('${AppRoutes.menu}/') &&
+        path != AppRoutes.menu &&
+        path != '${AppRoutes.menu}/';
+    final isPublicPage = !path.startsWith(AppRoutes.menu);
+
+    final brand = Semantics(
+      link: true,
+      child: InkWell(
+        key: const Key('top_bar_home'),
+        borderRadius: AsodyaRadius.controlBorder,
+        onTap: () => context.go(AppRoutes.home),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          child: AsodyaBrand(showName: !compact),
         ),
       ),
     );
-    final switches = <Widget>[
-      _LanguageSwitch(code: lang.code, onChanged: (c) => lang.set(c == 'th' ? AppLanguage.th : c == 'pt-BR' ? AppLanguage.pt : AppLanguage.en)),
-      const SizedBox(width: 6),
-      IconButton(
-        key: const Key('top_bar_theme'),
-        tooltip: context.tr(theme.isDark ? 'switch_to_light' : 'switch_to_dark'),
-        icon: Icon(theme.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined, size: 20),
-        onPressed: theme.toggle,
-      ),
-      if (!path.startsWith(AppRoutes.menu)) const _PublicLogOut(),
-    ];
-    final inDashboard = path.startsWith('${AppRoutes.menu}/') && path != AppRoutes.menu && path != '${AppRoutes.menu}/';
-    if (inDashboard) {
-      return Container(
-        height: height,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        decoration: BoxDecoration(
-          color: p.canvas,
-          border: Border(bottom: BorderSide(color: p.border)),
-        ),
-        child: Row(
-          children: [
-            Expanded(child: name),
-            Row(mainAxisSize: MainAxisSize.min, children: switches),
-          ],
-        ),
-      );
-    }
+
+    final rightControls = _RightControls(
+      path: path,
+      showSignInCta: isPublicPage,
+      showPreferencesButton: inDashboard || wide,
+    );
+
     return Container(
       height: height,
       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -112,63 +137,89 @@ class TopBar extends StatelessWidget implements PreferredSizeWidget {
         color: p.canvas,
         border: Border(bottom: BorderSide(color: p.border)),
       ),
-      child: wide
-          // Equal sides keep the tabs in the middle of the bar.
-          ? Row(children: [
-              name,
-              const Spacer(),
-              Semantics(
-                container: true,
-                label: context.tr('pub_nav_label'),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  for (final t in tabs) _Tab(tab: t, selected: t.matches(path)),
-                ]),
+      child: Row(
+        children: [
+          brand,
+          if (!inDashboard && wide) ...[
+            const SizedBox(width: 16),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Semantics(
+                  container: true,
+                  label: context.tr('pub_nav_label'),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final t in tabs)
+                          _Tab(tab: t, selected: t.matches(path)),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-              const Spacer(),
-              Row(mainAxisSize: MainAxisSize.min, children: switches),
-            ])
-          // The name gives way on narrow phones; the switches and the menu keep their size.
-          : Row(children: [
-              Expanded(child: name),
-              ...switches,
-              IconButton(
-                key: const Key('top_bar_menu'),
-                tooltip: context.tr('pub_nav_open_menu'),
-                icon: const Icon(Icons.menu_rounded, size: 22),
-                onPressed: () => _openMenu(context, path),
+            ),
+            const SizedBox(width: 12),
+          ] else
+            const Spacer(),
+          rightControls,
+          if (!inDashboard && !wide) ...[
+            const SizedBox(width: 4),
+            IconButton(
+              key: const Key('top_bar_menu'),
+              tooltip: context.tr('pub_nav_open_menu'),
+              icon: AsodyaIcon(
+                AsodyaIcons.menu,
+                size: 20,
+                color: p.textPrimary,
               ),
-            ]),
+              onPressed: () => _openDrawer(context, path),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
-  /// Panel below the bar with the same links as the tabs.
-  void _openMenu(BuildContext context, String path) {
+  /// Full-screen mobile slide drawer with explicit X close button (`R03`).
+  void _openDrawer(BuildContext context, String path) {
     final router = GoRouter.of(context);
     showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierLabel: context.tr('pub_nav_close_menu'),
-      barrierColor: Colors.black.withValues(alpha: 0.35),
-      transitionDuration: const Duration(milliseconds: 180),
-      pageBuilder: (dialogContext, _, _) => _MenuPanel(
+      barrierColor: Colors.black.withValues(alpha: 0.45),
+      transitionDuration: const Duration(milliseconds: 200),
+      pageBuilder: (dialogContext, _, _) => _MobileDrawer(
         path: path,
-        onSelect: (route) {
+        onNavigateInternal: (route) {
           Navigator.of(dialogContext).pop();
           router.go(route);
         },
+        onOpenExternal: (url) {
+          Navigator.of(dialogContext).pop();
+          openPublicLink(url);
+        },
+        onClose: () => Navigator.of(dialogContext).pop(),
+        onLogOut: () {
+          Navigator.of(dialogContext).pop();
+          logOut(router);
+        },
       ),
-      transitionBuilder: (context, animation, _, child) => FadeTransition(
-        opacity: animation,
-        child: SlideTransition(
-          position: Tween(begin: const Offset(0, -0.04), end: Offset.zero).animate(animation),
-          child: child,
-        ),
+      transitionBuilder: (context, animation, _, child) => SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(1, 0),
+          end: Offset.zero,
+        ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)),
+        child: child,
       ),
     );
   }
 }
 
-/// Tab of the public site: text with a thick line under the current page (Carbon header).
+/// Left-anchored public top-bar tab with sharp `0px` bottom active indicator (`N06`, `AS3.RULE.02`).
 class _Tab extends StatelessWidget {
   final PublicTab tab;
   final bool selected;
@@ -183,22 +234,46 @@ class _Tab extends StatelessWidget {
       link: true,
       child: InkWell(
         key: Key('nav_tab_${tab.id}'),
-        onTap: () => context.go(tab.route),
+        onTap: () {
+          if (tab.isExternal) {
+            openPublicLink(tab.externalUrl!);
+          } else {
+            context.go(tab.route);
+          }
+        },
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
           height: TopBar.height,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: selected ? p.accent : Colors.transparent, width: 3)),
-          ),
-          child: Text(
-            context.tr(tab.labelKey),
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: selected ? p.textPrimary : p.textMuted,
+            border: Border(
+              bottom: BorderSide(
+                color: selected ? p.accent : Colors.transparent,
+                width: 3,
+              ),
             ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                context.tr(tab.labelKey),
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  color: selected ? p.textPrimary : p.textMuted,
+                ),
+              ),
+              if (tab.isExternal) ...[
+                const SizedBox(width: 5),
+                AsodyaIcon(
+                  AsodyaIcons.externalLink,
+                  size: 12,
+                  color: p.textMuted,
+                ),
+              ],
+            ],
           ),
         ),
       ),
@@ -206,54 +281,463 @@ class _Tab extends StatelessWidget {
   }
 }
 
-/// Menu panel of narrow screens: one row per page, the current page marked on the left.
-class _MenuPanel extends StatelessWidget {
+/// Calm right-side top-bar controls (`R02`):
+/// - Signed in: shared user avatar button opening Account Menu (`Profile`, `Support`,
+///   Theme, Language, `Log out`).
+/// - Logged out: compact Preferences menu (Theme + Language) and `Sign In` CTA on public pages.
+class _RightControls extends StatelessWidget {
   final String path;
-  final ValueChanged<String> onSelect;
+  final bool showSignInCta;
+  final bool showPreferencesButton;
 
-  const _MenuPanel({required this.path, required this.onSelect});
+  const _RightControls({
+    required this.path,
+    required this.showSignInCta,
+    required this.showPreferencesButton,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: SessionStore.instance,
+      builder: (context, _) {
+        final session = SessionStore.instance;
+        if (session.hasSession && session.user != null) {
+          return _AvatarAccountMenu(user: session.user!, path: path);
+        }
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (showPreferencesButton) const _PreferencesMenu(),
+            if (showSignInCta) ...[
+              if (showPreferencesButton) const SizedBox(width: 8),
+              track(
+                'shell.account.signin',
+                AsodyaButton(
+                  key: const Key('top_bar_sign_in'),
+                  label: context.tr('sign_in'),
+                  size: AsodyaButtonSize.small,
+                  variant: AsodyaButtonVariant.primary,
+                  onPressed: () =>
+                      AuthService.instance.signIn(returnTo: AppRoutes.menu),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// User avatar trigger opening Profile, Support, Theme, Language, and Log out.
+class _AvatarAccountMenu extends StatelessWidget {
+  final SessionUser user;
+  final String path;
+
+  const _AvatarAccountMenu({required this.user, required this.path});
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    Widget row(String id, String route, String label, bool selected) => Semantics(
-          selected: selected,
-          link: true,
-          child: InkWell(
-            key: Key('nav_menu_$id'),
-            onTap: () => onSelect(route),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-              decoration: BoxDecoration(
-                color: selected ? p.surfaceAlt : Colors.transparent,
-                border: Border(left: BorderSide(color: selected ? p.accent : Colors.transparent, width: 3)),
-              ),
-              child: Row(children: [
-                Expanded(
-                  child: Text(label,
-                      style: TextStyle(
-                          fontSize: 16, fontWeight: selected ? FontWeight.w600 : FontWeight.w400, color: p.textPrimary)),
+    final theme = ThemeScope.of(context);
+    final lang = LanguageScope.of(context);
+    final name = user.name.isEmpty ? user.userId : user.name;
+    final inReportsArea = path.startsWith(AppRoutes.menu);
+
+    return MenuAnchor(
+      alignmentOffset: const Offset(0, 8),
+      menuChildren: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+          child: SizedBox(
+            width: 220,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: p.textPrimary,
+                  ),
                 ),
-              ]),
+                if (user.email.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    user.email,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: p.textMuted),
+                  ),
+                ],
+              ],
             ),
           ),
-        );
-    return Align(
-      alignment: Alignment.topCenter,
-      child: Padding(
-        padding: const EdgeInsets.only(top: TopBar.height),
-        child: Material(
-          color: p.surface,
+        ),
+        Divider(height: 1, color: p.border),
+        track(
+          'shell.account.profile',
+          MenuItemButton(
+            key: const Key('top_bar_profile'),
+            leadingIcon: AsodyaIcon(
+              AsodyaIcons.userAvatar,
+              size: 16,
+              color: p.textMuted,
+            ),
+            trailingIcon: AsodyaIcon(
+              AsodyaIcons.externalLink,
+              size: 13,
+              color: p.textMuted,
+            ),
+            onPressed: () => openPublicLink(ReportsConfig.profileUrl),
+            child: Text(context.tr('nav_profile')),
+          ),
+        ),
+        track(
+          'shell.account.support',
+          MenuItemButton(
+            key: const Key('top_bar_support'),
+            leadingIcon: AsodyaIcon(
+              AsodyaIcons.support,
+              size: 16,
+              color: p.textMuted,
+            ),
+            trailingIcon: AsodyaIcon(
+              AsodyaIcons.externalLink,
+              size: 13,
+              color: p.textMuted,
+            ),
+            onPressed: () => openPublicLink(ReportsConfig.supportAppUrl),
+            child: Text(context.tr('nav_support')),
+          ),
+        ),
+        Divider(height: 1, color: p.border),
+        track(
+          'shell.theme.toggle',
+          MenuItemButton(
+            key: const Key('top_bar_theme'),
+            closeOnActivate: false,
+            leadingIcon: AsodyaIcon(
+              theme.isDark ? AsodyaIcons.sun : AsodyaIcons.moon,
+              size: 16,
+              color: p.textMuted,
+            ),
+            onPressed: theme.toggle,
+            child: Text(
+              context.tr(theme.isDark ? 'switch_to_light' : 'switch_to_dark'),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+          child: _LanguageSwitch(
+            code: lang.code,
+            onChanged: (c) => lang.set(
+              c == 'th'
+                  ? AppLanguage.th
+                  : c == 'pt-BR'
+                  ? AppLanguage.pt
+                  : AppLanguage.en,
+            ),
+          ),
+        ),
+        if (!inReportsArea) ...[
+          Divider(height: 1, color: p.border),
+          track(
+            'shell.account.logout',
+            MenuItemButton(
+              key: const Key('top_bar_log_out'),
+              leadingIcon: AsodyaIcon(
+                AsodyaIcons.logout,
+                size: 16,
+                color: p.textMuted,
+              ),
+              onPressed: () => logOut(GoRouter.of(context)),
+              child: Text(context.tr('auth_log_out')),
+            ),
+          ),
+        ],
+      ],
+      builder: (context, controller, _) => Tooltip(
+        message: context.tr('account_menu'),
+        child: InkWell(
+          key: const Key('top_bar_avatar'),
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => controller.isOpen ? controller.close() : controller.open(),
+          child: Padding(
+            padding: const EdgeInsets.all(3),
+            child: AsodyaUserAvatar(user: user, size: 30),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact preferences menu (Theme + Language) for logged-out visitors (`R02`).
+class _PreferencesMenu extends StatelessWidget {
+  const _PreferencesMenu();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final theme = ThemeScope.of(context);
+    final lang = LanguageScope.of(context);
+
+    return MenuAnchor(
+      alignmentOffset: const Offset(0, 8),
+      menuChildren: [
+        track(
+          'shell.theme.toggle',
+          MenuItemButton(
+            key: const Key('top_bar_theme'),
+            closeOnActivate: false,
+            leadingIcon: AsodyaIcon(
+              theme.isDark ? AsodyaIcons.sun : AsodyaIcons.moon,
+              size: 16,
+              color: p.textMuted,
+            ),
+            onPressed: theme.toggle,
+            child: Text(
+              context.tr(theme.isDark ? 'switch_to_light' : 'switch_to_dark'),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+          child: _LanguageSwitch(
+            code: lang.code,
+            onChanged: (c) => lang.set(
+              c == 'th'
+                  ? AppLanguage.th
+                  : c == 'pt-BR'
+                  ? AppLanguage.pt
+                  : AppLanguage.en,
+            ),
+          ),
+        ),
+      ],
+      builder: (context, controller, _) => IconButton(
+        key: const Key('top_bar_preferences'),
+        tooltip: context.tr('preferences_menu'),
+        icon: AsodyaIcon(AsodyaIcons.settings, size: 19, color: p.textMuted),
+        onPressed: () =>
+            controller.isOpen ? controller.close() : controller.open(),
+      ),
+    );
+  }
+}
+
+/// Full-screen mobile slide drawer with explicit `X` close button (`R03`).
+class _MobileDrawer extends StatelessWidget {
+  final String path;
+  final ValueChanged<String> onNavigateInternal;
+  final ValueChanged<String> onOpenExternal;
+  final VoidCallback onClose;
+  final VoidCallback onLogOut;
+
+  const _MobileDrawer({
+    required this.path,
+    required this.onNavigateInternal,
+    required this.onOpenExternal,
+    required this.onClose,
+    required this.onLogOut,
+  });
+
+  bool _matchesDrawerTab(PublicTab tab) {
+    if (tab.route == AppRoutes.home) {
+      return path == AppRoutes.home || path == '${AppRoutes.home}/';
+    }
+    return path.startsWith(tab.route);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final theme = ThemeScope.of(context);
+    final lang = LanguageScope.of(context);
+    final session = SessionStore.instance;
+
+    Widget navRow({
+      required String id,
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+      bool external = false,
+      AsodyaIconData? icon,
+    }) {
+      return Semantics(
+        selected: selected,
+        link: true,
+        child: InkWell(
+          key: Key('nav_menu_$id'),
+          onTap: onTap,
           child: Container(
-            width: double.infinity,
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.border))),
-            child: SafeArea(
-              top: false,
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                for (final t in TopBar.tabs) row(t.id, t.route, context.tr(t.labelKey), t.matches(path)),
-              ]),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+            decoration: BoxDecoration(
+              color: selected ? p.surfaceAlt : Colors.transparent,
+              border: Border(
+                left: BorderSide(
+                  color: selected ? p.accent : Colors.transparent,
+                  width: 3,
+                ),
+              ),
+            ),
+            child: Row(
+              children: [
+                if (icon != null) ...[
+                  AsodyaIcon(
+                    icon,
+                    size: 18,
+                    color: selected ? p.textPrimary : p.textMuted,
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                      color: p.textPrimary,
+                    ),
+                  ),
+                ),
+                if (external)
+                  AsodyaIcon(
+                    AsodyaIcons.externalLink,
+                    size: 15,
+                    color: p.textMuted,
+                  ),
+              ],
             ),
           ),
+        ),
+      );
+    }
+
+    return Material(
+      color: p.surface,
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              height: AsodyaSpacing.mobileHeaderHeight,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: p.border)),
+              ),
+              child: Row(
+                children: [
+                  const AsodyaBrand(logoSize: 26),
+                  const Spacer(),
+                  IconButton(
+                    key: const Key('nav_menu_close'),
+                    tooltip: context.tr('pub_nav_close_menu'),
+                    icon: AsodyaIcon(
+                      AsodyaIcons.close,
+                      size: 20,
+                      color: p.textPrimary,
+                    ),
+                    onPressed: onClose,
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                children: [
+                  for (final t in TopBar.drawerSubTabs)
+                    navRow(
+                      id: t.id,
+                      label: context.tr(t.labelKey),
+                      selected: _matchesDrawerTab(t),
+                      onTap: () => onNavigateInternal(t.route),
+                    ),
+                  Divider(height: 24, color: p.border),
+                  navRow(
+                    id: 'about',
+                    label: context.tr('pub_nav_about'),
+                    selected: false,
+                    external: true,
+                    onTap: () => onOpenExternal(ReportsConfig.aboutUrl),
+                  ),
+                  navRow(
+                    id: 'contact',
+                    label: context.tr('pub_nav_contact'),
+                    selected: false,
+                    external: true,
+                    onTap: () => onOpenExternal(ReportsConfig.supportUrl),
+                  ),
+                  if (session.hasSession) ...[
+                    Divider(height: 24, color: p.border),
+                    navRow(
+                      id: 'profile',
+                      label: context.tr('nav_profile'),
+                      selected: false,
+                      external: true,
+                      icon: AsodyaIcons.userAvatar,
+                      onTap: () => onOpenExternal(ReportsConfig.profileUrl),
+                    ),
+                    navRow(
+                      id: 'support',
+                      label: context.tr('nav_support'),
+                      selected: false,
+                      external: true,
+                      icon: AsodyaIcons.support,
+                      onTap: () => onOpenExternal(ReportsConfig.supportAppUrl),
+                    ),
+                    navRow(
+                      id: 'log_out',
+                      label: context.tr('auth_log_out'),
+                      selected: false,
+                      icon: AsodyaIcons.logout,
+                      onTap: onLogOut,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Divider(height: 1, color: p.border),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+              child: Row(
+                children: [
+                  _LanguageSwitch(
+                    code: lang.code,
+                    onChanged: (c) => lang.set(
+                      c == 'th'
+                          ? AppLanguage.th
+                          : c == 'pt-BR'
+                          ? AppLanguage.pt
+                          : AppLanguage.en,
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: context.tr(
+                      theme.isDark ? 'switch_to_light' : 'switch_to_dark',
+                    ),
+                    icon: AsodyaIcon(
+                      theme.isDark ? AsodyaIcons.sun : AsodyaIcons.moon,
+                      size: 20,
+                      color: p.textPrimary,
+                    ),
+                    onPressed: theme.toggle,
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -269,23 +753,30 @@ class _LanguageSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    Widget option(String value, String label) {
+    Widget option(String value, String label, String trackId) {
       final selected = code == value;
-      return InkWell(
-        key: Key('lang_$value'),
-        borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
-        onTap: () => onChanged(value),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            // Inverse for the selected language (Carbon content switcher), not the brand color.
-            color: selected ? p.textPrimary : Colors.transparent,
-            borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
-          ),
-          child: Text(label,
+      return track(
+        trackId,
+        InkWell(
+          key: Key('lang_$value'),
+          borderRadius: AsodyaRadius.tagBorder,
+          onTap: () => onChanged(value),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: selected ? p.textPrimary : Colors.transparent,
+              borderRadius: AsodyaRadius.tagBorder,
+            ),
+            child: Text(
+              label,
               style: TextStyle(
-                  fontSize: 12, fontWeight: FontWeight.w600, color: selected ? p.canvas : p.textMuted)),
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: selected ? p.canvas : p.textMuted,
+              ),
+            ),
+          ),
         ),
       );
     }
@@ -294,30 +785,19 @@ class _LanguageSwitch extends StatelessWidget {
       message: context.tr('switch_language'),
       child: Container(
         padding: const EdgeInsets.all(2),
-        decoration: BoxDecoration(border: Border.all(color: p.border), borderRadius: BorderRadius.circular(ReportPalette.controlRadius)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [option('en', 'EN'), option('pt-BR', 'PT'), option('th', 'TH')]),
+        decoration: BoxDecoration(
+          border: Border.all(color: p.border),
+          borderRadius: AsodyaRadius.controlBorder,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            option('en', 'EN', 'shell.language.english'),
+            option('pt-BR', 'PT', 'shell.language.portuguese'),
+            option('th', 'TH', 'shell.language.thai'),
+          ],
+        ),
       ),
-    );
-  }
-}
-
-/// Log out of a signed-in user on the public site (the report area has it in the sidebar).
-/// An icon button with a tooltip: the six tabs leave no room for a label at desktop width.
-class _PublicLogOut extends StatelessWidget {
-  const _PublicLogOut();
-
-  @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: SessionStore.instance,
-      builder: (context, _) => SessionStore.instance.hasSession
-          ? IconButton(
-              key: const Key('top_bar_log_out'),
-              tooltip: context.tr('auth_log_out'),
-              icon: const Icon(Icons.logout_rounded, size: 20),
-              onPressed: () => logOut(GoRouter.of(context)),
-            )
-          : const SizedBox.shrink(),
     );
   }
 }

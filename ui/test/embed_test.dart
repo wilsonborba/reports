@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reports_ui/main.dart';
@@ -58,7 +59,7 @@ void main() {
     await tester.tap(find.text('Open'));await tester.pumpAndSettle();
     final control=tester.widget<OutlinedButton>(find.byKey(const Key('share_mode_embed')));
     final shape=control.style!.shape!.resolve({}) as RoundedRectangleBorder;
-    expect(shape.borderRadius,BorderRadius.circular(ReportPalette.controlRadius));
+    expect(shape.borderRadius,AsodyaRadius.controlBorder);
     await tester.tap(find.byKey(const Key('share_mode_embed')));await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey(url)),findsOneWidget);
     expect(find.byKey(const Key('share_embed_html')),findsOneWidget);

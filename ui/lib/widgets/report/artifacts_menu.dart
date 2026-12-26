@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import '../../export/artifact_jobs.dart';
@@ -15,19 +16,19 @@ class ArtifactsMenu extends StatelessWidget {
   static const _items = [
     (
       ArtifactFormat.pdf,
-      Icons.picture_as_pdf_outlined,
+      AsodyaIcons.file,
       'artifact_pdf',
       'artifact_pdf_hint',
     ),
     (
       ArtifactFormat.md,
-      Icons.description_outlined,
+      AsodyaIcons.document,
       'artifact_md',
       'artifact_md_hint',
     ),
     (
       ArtifactFormat.csv,
-      Icons.table_view_outlined,
+      AsodyaIcons.table,
       'artifact_csv',
       'artifact_csv_hint',
     ),
@@ -63,7 +64,11 @@ class ArtifactsMenu extends StatelessWidget {
                       color: p.onAccent,
                     ),
                   )
-                : const Icon(Icons.download_rounded, size: 16),
+                : AsodyaIcon(
+                    AsodyaIcons.download,
+                    size: 16,
+                    color: p.onAccent,
+                  ),
             label: Text(context.tr('artifacts')),
           ),
         ),
@@ -74,7 +79,7 @@ class ArtifactsMenu extends StatelessWidget {
   Widget _item(
     BuildContext context,
     ArtifactFormat format,
-    IconData icon,
+    AsodyaIconData icon,
     String title,
     String hint,
   ) {
@@ -99,13 +104,13 @@ class ArtifactsMenu extends StatelessWidget {
       MenuItemButton(
         key: Key('artifact_${format.name}'),
         closeOnActivate: false,
-        leadingIcon: Icon(
+        leadingIcon: AsodyaIcon(
           switch (job.state) {
-            ArtifactState.saved => Icons.check_circle_outline_rounded,
-            ArtifactState.failed => Icons.refresh_rounded,
+            ArtifactState.saved => AsodyaIcons.checkCircle,
+            ArtifactState.failed => AsodyaIcons.refresh,
             _ => icon,
           },
-          size: 20,
+          size: 18,
           color:
               job.state == ArtifactState.idle ||
                   job.state == ArtifactState.running

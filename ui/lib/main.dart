@@ -79,8 +79,9 @@ class _ReportsAppState extends State<ReportsApp> {
           path: '/v1/login-required',
           redirect: (context, state) => AppRoutes.home,
         ),
-        // The root and /v1 open the public site.
+        // The root, /overview, and /v1 open the public site.
         GoRoute(path: '/', redirect: (context, state) => AppRoutes.home),
+        GoRoute(path: '/overview', redirect: (context, state) => AppRoutes.home),
         GoRoute(path: '/v1', redirect: (context, state) => AppRoutes.home),
         // Legacy /projects/:project/reports/:report links redirect to /v1/menu/...
         GoRoute(
