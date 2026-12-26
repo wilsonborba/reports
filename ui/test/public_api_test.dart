@@ -11,9 +11,9 @@ void main() {
     FakeApi().install();
   });
 
-  testWidgets('the Architecture tab opens the Architecture page', (tester) async {
+  testWidgets('the Architecture sub-tab opens the Architecture page', (tester) async {
     await openPublic(tester, '/v1/home', size: const Size(1440, 6000));
-    await tester.tap(find.byKey(const Key('nav_tab_architecture')));
+    await tester.tap(find.byKey(const Key('sub_tab_architecture')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('arch_title')), findsOneWidget);
     expect(find.byType(ArchitectureView), findsOneWidget);

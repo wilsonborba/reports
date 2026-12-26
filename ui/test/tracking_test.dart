@@ -59,12 +59,16 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('top_bar_avatar')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('top_bar_theme')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('lang_pt-BR')));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(10, 200));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('report_search')), 'RAG');
     await tester.pump(const Duration(milliseconds: 500));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('lang_pt-BR')));
     await tester.pumpAndSettle();
     await telemetry.tracker.flush();
     final batches = requests.where((v) => v.containsKey('events')).toList();

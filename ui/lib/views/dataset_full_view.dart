@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../l10n/strings.dart';
@@ -118,7 +119,10 @@ class _DatasetFullViewState extends State<DatasetFullView> {
         final view = vs.data!;
         final descriptor = view.dataset(widget.datasetId);
         if (descriptor == null) {
-          return StateMessage(icon: Icons.search_off_rounded, title: context.tr('not_found'));
+          return StateMessage(
+            visualState: AsodyaVisualState.emptySearch,
+            title: context.tr('not_found'),
+          );
         }
         final slot = _slot(view);
         return SingleChildScrollView(

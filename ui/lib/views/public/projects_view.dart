@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -17,7 +18,6 @@ import 'overview_view.dart';
 
 /// Projects page (/v1/home/projects): one block per active project of the catalog API
 /// (texts, links, Domain details, facts and theme colors), then the methods of Reports.
-/// Everything about a project comes from the engine, which composes domain_api data.
 class ProjectsView extends StatelessWidget {
   const ProjectsView({super.key});
 
@@ -26,6 +26,19 @@ class ProjectsView extends StatelessWidget {
     return PublicPage(
       sections: (context, data) {
         final p = context.palette;
+        final tokens = AsodyaThemeExtension.of(context).colors;
+        final methodAccents = <Color>[
+          tokens.brandPurple,
+          tokens.brandCyan,
+          tokens.brandGreen,
+          tokens.brandPurple,
+        ];
+        final methods = [
+          (AsodyaIcons.checkBox, 'pub_topic_de', 'schemas'),
+          (AsodyaIcons.chartLine, 'pub_topic_st', 'calculations'),
+          (AsodyaIcons.lock, 'pub_nav_architecture', 'access'),
+          (AsodyaIcons.download, 'pub_nav_reports', 'exports'),
+        ];
         return [
           PublicHero(
             eyebrow: context.tr('pub_nav_projects'),
@@ -36,7 +49,7 @@ class ProjectsView extends StatelessWidget {
             PublicSection(
               topBorder: true,
               child: StateMessage(
-                icon: Icons.cloud_off_rounded,
+                visualState: AsodyaVisualState.offline,
                 title: context.tr('error_loading'),
               ),
             )
@@ -44,7 +57,7 @@ class ProjectsView extends StatelessWidget {
             PublicSection(
               topBorder: true,
               child: StateMessage(
-                icon: Icons.folder_off_outlined,
+                visualState: AsodyaVisualState.emptyProjects,
                 title: context.tr('no_projects'),
               ),
             )
@@ -70,26 +83,18 @@ class ProjectsView extends StatelessWidget {
                 CardGrid(
                   columns: 4,
                   children: [
-                    for (final (icon, label, key) in [
-                      (Icons.rule_rounded, 'pub_topic_de', 'schemas'),
-                      (Icons.functions_rounded, 'pub_topic_st', 'calculations'),
-                      (
-                        Icons.lock_outline_rounded,
-                        'pub_nav_architecture',
-                        'access',
-                      ),
-                      (
-                        Icons.file_download_outlined,
-                        'pub_nav_reports',
-                        'exports',
-                      ),
-                    ])
+                    for (var i = 0; i < methods.length; i++)
                       PublicCard(
-                        key: Key('method_$key'),
-                        top: Icon(icon, size: 28, color: p.textPrimary),
-                        label: context.tr(label),
-                        title: context.tr('pub_method_${key}_t'),
-                        text: context.tr('pub_method_${key}_d'),
+                        key: Key('method_${methods[i].$3}'),
+                        accentColor: methodAccents[i % methodAccents.length],
+                        top: AsodyaIcon(
+                          methods[i].$1,
+                          size: 24,
+                          color: p.textPrimary,
+                        ),
+                        label: context.tr(methods[i].$2),
+                        title: context.tr('pub_method_${methods[i].$3}_t'),
+                        text: context.tr('pub_method_${methods[i].$3}_d'),
                       ),
                   ],
                 ),
@@ -164,9 +169,7 @@ class _ProjectBlock extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     border: Border.all(color: p.border),
-                    borderRadius: BorderRadius.circular(
-                      ReportPalette.controlRadius,
-                    ),
+                    borderRadius: AsodyaRadius.tagBorder,
                   ),
                   child: Text(
                     c.item,
@@ -181,8 +184,6 @@ class _ProjectBlock extends StatelessWidget {
           spacing: 12,
           runSpacing: 12,
           children: [
-            // The page repeats one block per project, so no block has a primary button
-            // (Carbon): the reports of the project first, the outside links as ghosts.
             track(
               'public.project.reports',
               PublicButton(
@@ -199,7 +200,7 @@ class _ProjectBlock extends StatelessWidget {
                   key: Key('proj_website_${pr.slug}'),
                   label: context.tr('website'),
                   kind: ButtonKind.ghost,
-                  icon: Icons.open_in_new_rounded,
+                  icon: AsodyaIcons.externalLink,
                   onPressed: () => openPublicLink(pr.websiteUrl!),
                 ),
               ),
@@ -210,7 +211,7 @@ class _ProjectBlock extends StatelessWidget {
                   key: Key('proj_repository_${pr.slug}'),
                   label: context.tr('pub_project_repository'),
                   kind: ButtonKind.ghost,
-                  icon: Icons.code_rounded,
+                  icon: AsodyaIcons.code,
                   onPressed: () => openPublicLink(pr.repositoryUrl!),
                 ),
               ),
@@ -271,7 +272,7 @@ class _Facts extends StatelessWidget {
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
         color: p.canvas,
-        borderRadius: BorderRadius.circular(ReportPalette.surfaceRadius),
+        borderRadius: AsodyaRadius.cardBorder,
         border: Border.all(color: p.border),
       ),
       child: Column(
@@ -305,7 +306,6 @@ class _Facts extends StatelessWidget {
           if (domain?.status != null)
             row(context.tr('pub_fact_status'), value(domain!.status!)),
           row(context.tr('stat_reports'), value('${pr.reportCount}')),
-          // domain_api statistics, as domain_api sends them (not translated).
           for (final s
               in (domain?.statistics ?? const <DomainStatistic>[]).take(6))
             row(s.name, value(s.value)),
@@ -330,9 +330,7 @@ class _Facts extends StatelessWidget {
                     height: 22,
                     decoration: BoxDecoration(
                       color: c,
-                      borderRadius: BorderRadius.circular(
-                        ReportPalette.controlRadius,
-                      ),
+                      borderRadius: AsodyaRadius.tagBorder,
                     ),
                   ),
               ],

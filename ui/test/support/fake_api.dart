@@ -291,7 +291,7 @@ class FakeApi {
             'data_tier': 'sample',
             'can_view': true,
             'descriptor': d,
-            if (visual != null) 'visual': visual,
+            'visual': ?visual,
           },
       ],
     };
@@ -315,7 +315,7 @@ class FakeApi {
           'limit': limit,
           'total_rows': all.length,
           'applied_filters': {},
-          if (visual != null) 'visual': visual,
+          'visual': ?visual,
         };
       }
 

@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -9,9 +10,9 @@ import '../brand/brand_mark.dart';
 import '../charts/format.dart';
 import 'mini_charts.dart';
 
-/// Landing tile of one project (IBM Carbon base tile: flat, no border, no shadow, a brand
-/// band on top). Every text, link, logo, color and number comes from the API.
-/// With [height] (carousel) the middle part scrolls and the buttons stay at the bottom.
+/// Landing tile of one project with an asymmetric `0px` top accent stripe (`AS3.RULE.02`),
+/// calm Fluent bottom corners (`8px`), crisp `1px` border, and Spectrum 2 icons.
+/// Every text, link, logo, color, and number comes from the API.
 class ProjectTile extends StatelessWidget {
   final ProjectSummary project;
   final ProjectStats? stats;
@@ -34,7 +35,6 @@ class ProjectTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // The tile uses the theme of its project (colors from the catalog API).
     return Theme(
       data: ThemeRegistry.theme(project.slug, Theme.of(context).brightness),
       child: Builder(builder: _tile),
@@ -164,8 +164,7 @@ class ProjectTile extends StatelessWidget {
         );
       },
     );
-    // Phones keep the tile simple: texts, numbers and buttons, no mini charts.
-    final phone = MediaQuery.sizeOf(context).width < 600;
+    final phone = MediaQuery.sizeOf(context).width < AsodyaSpacing.tabletMinWidth;
     final charts = s == null || s.reports == 0 || phone
         ? const SizedBox.shrink()
         : LayoutBuilder(
@@ -203,7 +202,6 @@ class ProjectTile extends StatelessWidget {
                   ),
                 ),
               ];
-              // Two bar lists side by side when they fit, the day line below them.
               if (c.maxWidth >= 520) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -233,8 +231,8 @@ class ProjectTile extends StatelessWidget {
             },
           );
     final hasReports = project.reportCount > 0;
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
+    const shape = RoundedRectangleBorder(
+      borderRadius: AsodyaRadius.controlBorder,
     );
     final buttons = Wrap(
       spacing: 12,
@@ -252,7 +250,11 @@ class ProjectTile extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
             ),
             iconAlignment: IconAlignment.end,
-            icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+            icon: AsodyaIcon(
+              AsodyaIcons.arrowRight,
+              size: 16,
+              color: p.onAccent,
+            ),
             label: Text(context.tr(hasReports ? 'open_reports' : 'no_reports')),
           ),
         ),
@@ -268,14 +270,13 @@ class ProjectTile extends StatelessWidget {
                       Uri.parse(website),
                       webOnlyWindowName: '_blank',
                     ),
-              // Text color, not the accent: a light accent has no contrast on a light tile.
               style: OutlinedButton.styleFrom(
                 shape: shape,
                 foregroundColor: p.textPrimary,
                 side: BorderSide(
                   color: website == null
                       ? p.border.withValues(alpha: 0.5)
-                      : p.textMuted,
+                      : p.border,
                 ),
                 padding: const EdgeInsets.symmetric(
                   horizontal: 18,
@@ -283,17 +284,28 @@ class ProjectTile extends StatelessWidget {
                 ),
               ),
               iconAlignment: IconAlignment.end,
-              icon: const Icon(Icons.open_in_new_rounded, size: 16),
+              icon: AsodyaIcon(
+                AsodyaIcons.externalLink,
+                size: 15,
+                color: website == null
+                    ? p.textMuted.withValues(alpha: 0.5)
+                    : p.textPrimary,
+              ),
               label: Text(context.tr('website')),
             ),
           ),
         ),
       ],
     );
+
+    final radius = AsodyaRadius.forAccentEdge(
+      AsodyaAccentEdge.top,
+      baseRadius: AsodyaRadius.card,
+    );
     final band = Container(height: 4, color: p.accent);
+
     return LayoutBuilder(
       builder: (context, c) {
-        // A wide list tile puts the texts on the left and the numbers on the right.
         final split = height == null && c.maxWidth >= 920;
         final Widget content;
         if (split) {
@@ -352,13 +364,20 @@ class ProjectTile extends StatelessWidget {
         return Container(
           key: Key('project_tile_${project.slug}'),
           height: height,
-          color: p.surface,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              band,
-              if (height == null) content else Expanded(child: content),
-            ],
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: radius,
+            border: Border.all(color: p.border),
+          ),
+          child: ClipRRect(
+            borderRadius: radius,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                band,
+                if (height == null) content else Expanded(child: content),
+              ],
+            ),
           ),
         );
       },
@@ -378,7 +397,6 @@ class _ProjectLogo extends StatelessWidget {
     final logo =
         (dark ? project.assets['logo_dark'] : null) ?? project.assets['logo'];
     if (logo == null) return BrandMark(project: project.slug, size: 44);
-    // The API gives the logo size, so the tile keeps its layout while the image loads.
     final width = logo.height <= 0
         ? 44.0
         : (44 * logo.width / logo.height).clamp(24.0, 160.0);
