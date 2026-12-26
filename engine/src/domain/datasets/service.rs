@@ -34,6 +34,8 @@ const MAX_FILTER_OPTIONS: usize = 500;
 const MAX_REF_DEPTH: usize = 4;
 /// How long a request waits for another process that computes the same result.
 const LOCK_WAIT: Duration = Duration::from_secs(10);
+/// Fallback retention window for the last non-empty unfiltered latest-snapshot result.
+const LAST_GOOD_TTL_SECS: u64 = 7 * 24 * 3600;
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct FieldInfo {
@@ -392,11 +394,18 @@ impl DatasetService {
     }
 
     /// Called after a definition change of a dataset: results of the old definition are
-    /// unreachable through the definition hash; this also clears the descriptor cache tag.
+    /// unreachable through the definition hash; this also clears the descriptor cache tag
+    /// and any last-good fallback bound to the old definition.
     pub async fn definition_changed(&self, project: &str, report: &str, dataset_id: &str) {
         self.stores
             .cache
             .invalidate_tag(&format!("dataset:{project}:{report}:{dataset_id}"))
+            .await;
+        self.stores
+            .cache
+            .invalidate_tag(&format!(
+                "last_good:dataset:{project}:{report}:{dataset_id}"
+            ))
             .await;
     }
 
@@ -978,14 +987,88 @@ impl DatasetService {
         }
     }
 
-    async fn calculate_and_store(
+    fn last_good_key(key: &str) -> String {
+        format!("last_good:{key}")
+    }
+
+    async fn read_last_good(&self, key: &str) -> Option<CachedResult> {
+        let lg_key = Self::last_good_key(key);
+        let text = self.stores.cache.get(&lg_key).await?;
+        let parsed = serde_json::from_str::<CachedResult>(&text).ok()?;
+        if parsed.rows.is_empty() {
+            return None;
+        }
+        Some(parsed)
+    }
+
+    async fn store_last_good(&self, record: &DatasetRecord, key: &str, result: &CachedResult) {
+        if result.rows.is_empty() {
+            return;
+        }
+        if let Ok(text) = serde_json::to_string(result) {
+            let lg_key = Self::last_good_key(key);
+            let ttl = self.result_ttl.max(LAST_GOOD_TTL_SECS);
+            self.stores.cache.set(&lg_key, &text, ttl).await;
+            self.stores
+                .cache
+                .tag(
+                    &format!(
+                        "last_good:dataset:{}:{}:{}",
+                        record.project, record.report_slug, record.dataset_id
+                    ),
+                    &lg_key,
+                    ttl,
+                )
+                .await;
+        }
+    }
+
+    async fn store_cached_result(
+        &self,
+        record: &DatasetRecord,
+        key: &str,
+        result: &CachedResult,
+        ttl: u64,
+    ) {
+        if ttl == 0 {
+            return;
+        }
+        if let Ok(text) = serde_json::to_string(result) {
+            self.stores.cache.set(key, &text, ttl).await;
+            for schema in dependencies(&record.spec) {
+                self.stores
+                    .cache
+                    .tag(&schema_tag(&record.project, &schema), key, ttl)
+                    .await;
+            }
+            self.stores
+                .cache
+                .tag(
+                    &format!(
+                        "dataset:{}:{}:{}",
+                        record.project, record.report_slug, record.dataset_id
+                    ),
+                    key,
+                    ttl,
+                )
+                .await;
+            self.stores
+                .cache
+                .tag(
+                    &format!("report:{}:{}", record.project, record.report_slug),
+                    key,
+                    ttl,
+                )
+                .await;
+        }
+    }
+
+    async fn compute_result(
         &self,
         record: &DatasetRecord,
         filters: &[FilterParam],
         lang: &str,
-        key: &str,
     ) -> Result<CachedResult, ReportError> {
-        let started = Instant::now();
         let source_watermark = self.watermarks(&record.project, &record.spec).await?;
         let calculated = self
             .rows(
@@ -1006,7 +1089,7 @@ impl DatasetService {
         .await?
         .map(|c| c.inputs)
         .unwrap_or_default();
-        let result = CachedResult {
+        Ok(CachedResult {
             rows: projected,
             lineage: Lineage {
                 calculation_id: record.calculation_id.clone(),
@@ -1016,45 +1099,57 @@ impl DatasetService {
                 filters: serde_json::to_value(filters).unwrap_or(Value::Null),
                 calculated_at: chrono::Utc::now().to_rfc3339(),
             },
-        };
-        self.count(|c| c.calculations += 1);
-        tracing::info!(
-            project = %record.project,
-            report = %record.report_slug,
-            dataset = %record.dataset_id,
-            rows = result.rows.len(),
-            ms = started.elapsed().as_millis() as u64,
-            "dataset calculated"
-        );
-        if let Ok(text) = serde_json::to_string(&result) {
-            self.stores.cache.set(key, &text, self.result_ttl).await;
-            for schema in dependencies(&record.spec) {
-                self.stores
-                    .cache
-                    .tag(&schema_tag(&record.project, &schema), key, self.result_ttl)
+        })
+    }
+
+    async fn calculate_and_store(
+        &self,
+        record: &DatasetRecord,
+        filters: &[FilterParam],
+        lang: &str,
+        key: &str,
+    ) -> Result<CachedResult, ReportError> {
+        let started = Instant::now();
+        let eligible_for_last_good = filters.is_empty() && record.spec.latest_snapshot.is_some();
+        let fallback_ttl = self.result_ttl.min(60);
+
+        match self.compute_result(record, filters, lang).await {
+            Ok(result) => {
+                self.count(|c| c.calculations += 1);
+                tracing::info!(
+                    project = %record.project,
+                    report = %record.report_slug,
+                    dataset = %record.dataset_id,
+                    rows = result.rows.len(),
+                    ms = started.elapsed().as_millis() as u64,
+                    "dataset calculated"
+                );
+                if eligible_for_last_good && !result.rows.is_empty() {
+                    self.store_last_good(record, key, &result).await;
+                }
+                self.store_cached_result(record, key, &result, self.result_ttl)
                     .await;
+                Ok(result)
             }
-            self.stores
-                .cache
-                .tag(
-                    &format!(
-                        "dataset:{}:{}:{}",
-                        record.project, record.report_slug, record.dataset_id
-                    ),
-                    key,
-                    self.result_ttl,
-                )
-                .await;
-            self.stores
-                .cache
-                .tag(
-                    &format!("report:{}:{}", record.project, record.report_slug),
-                    key,
-                    self.result_ttl,
-                )
-                .await;
+            Err(err) => {
+                if eligible_for_last_good {
+                    if let Some(fallback) = self.read_last_good(key).await {
+                        tracing::warn!(
+                            project = %record.project,
+                            report = %record.report_slug,
+                            dataset = %record.dataset_id,
+                            fallback_rows = fallback.rows.len(),
+                            error = %err,
+                            "unfiltered latest_snapshot evaluation failed; serving last_good fallback"
+                        );
+                        self.store_cached_result(record, key, &fallback, fallback_ttl)
+                            .await;
+                        return Ok(fallback);
+                    }
+                }
+                Err(err)
+            }
         }
-        Ok(result)
     }
 
     /// First and last value of a field in one schema.

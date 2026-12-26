@@ -27,6 +27,18 @@ pub struct WilsonCertification {
     pub is_visible: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WilsonExperience {
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub company: Option<String>,
+    #[serde(default, alias = "start_date", rename = "startDate")]
+    pub start_date: Option<String>,
+    #[serde(default, alias = "end_date", rename = "endDate")]
+    pub end_date: Option<String>,
+}
+
 fn default_visible() -> bool {
     true
 }
@@ -35,6 +47,7 @@ fn default_visible() -> bool {
 pub struct WilsonAggregateInputs {
     pub skill_groups: Vec<WilsonSkillGroup>,
     pub certifications: Vec<WilsonCertification>,
+    pub experiences: Vec<WilsonExperience>,
 }
 
 #[async_trait]
@@ -130,6 +143,34 @@ pub fn normalize_certifications_response(
         .collect()
 }
 
+pub fn normalize_experiences_response(body: &Value) -> Result<Vec<WilsonExperience>, ReportError> {
+    let items = body.get("data").and_then(Value::as_array).ok_or_else(|| {
+        ReportError::Unavailable("wilson_borba_api /experiences response missing data array".into())
+    })?;
+    items
+        .iter()
+        .map(|entry| {
+            let obj = entry.as_object().ok_or_else(|| {
+                ReportError::Unavailable(
+                    "wilson_borba_api /experiences item must be an object".into(),
+                )
+            })?;
+            let text_field = |names: &[&str]| {
+                names
+                    .iter()
+                    .find_map(|name| obj.get(*name).and_then(Value::as_str))
+                    .map(str::to_string)
+            };
+            Ok(WilsonExperience {
+                role: text_field(&["role"]),
+                company: text_field(&["company"]),
+                start_date: text_field(&["startDate", "start_date"]),
+                end_date: text_field(&["endDate", "end_date"]),
+            })
+        })
+        .collect()
+}
+
 #[async_trait]
 impl WilsonSource for HttpWilson {
     async fn aggregate_inputs(&self) -> Result<WilsonAggregateInputs, ReportError> {
@@ -138,7 +179,8 @@ impl WilsonSource for HttpWilson {
             "{}/certifications?lang=en&include_hidden=false",
             self.base_url
         );
-        let (skills_res, certs_res) = tokio::join!(
+        let experiences_url = format!("{}/experiences?lang=en", self.base_url);
+        let (skills_res, certs_res, exp_res) = tokio::join!(
             get_json_bounded(
                 &self.client,
                 &skills_url,
@@ -151,12 +193,27 @@ impl WilsonSource for HttpWilson {
                 "wilson_borba_api",
                 DEFAULT_HTTP_ATTEMPTS
             ),
+            get_json_bounded(
+                &self.client,
+                &experiences_url,
+                "wilson_borba_api experiences",
+                DEFAULT_HTTP_ATTEMPTS
+            ),
         );
         let skill_groups = normalize_skills_response(&skills_res?)?;
         let certifications = normalize_certifications_response(&certs_res?)?;
+        let experiences = match exp_res {
+            Ok(body) => normalize_experiences_response(&body)?,
+            Err(ReportError::Unavailable(msg)) if msg.contains("404") => Vec::new(),
+            Err(err) => {
+                tracing::warn!("Optional wilson_borba_api /experiences fetch failed: {}", err);
+                Vec::new()
+            }
+        };
         Ok(WilsonAggregateInputs {
             skill_groups,
             certifications,
+            experiences,
         })
     }
 }

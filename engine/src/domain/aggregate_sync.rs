@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -198,6 +198,66 @@ fn checked_map_sum(metric: &str, map: &BTreeMap<String, i64>) -> Result<i64, Rep
     Ok(total)
 }
 
+fn parse_year_month(raw: Option<&str>) -> Option<(i32, i32)> {
+    let clean = raw?.trim().to_ascii_lowercase();
+    if clean.is_empty() {
+        return None;
+    }
+    if clean.contains('-') {
+        let iso_parts: Vec<&str> = clean.split('-').collect();
+        if iso_parts.len() >= 2 {
+            if let (Ok(year), Ok(month)) =
+                (iso_parts[0].parse::<i32>(), iso_parts[1].parse::<i32>())
+            {
+                if (1..=12).contains(&month) {
+                    return Some((year, month));
+                }
+            }
+        }
+    }
+    let parts: Vec<&str> = clean.split_whitespace().collect();
+    if parts.len() >= 2 {
+        let prefix: String = parts[0].chars().take(3).collect();
+        let month = match prefix.as_str() {
+            "jan" => Some(1),
+            "feb" | "fev" => Some(2),
+            "mar" => Some(3),
+            "apr" | "abr" => Some(4),
+            "may" | "mai" => Some(5),
+            "jun" => Some(6),
+            "jul" => Some(7),
+            "aug" | "ago" => Some(8),
+            "sep" | "set" => Some(9),
+            "oct" | "out" => Some(10),
+            "nov" => Some(11),
+            "dec" | "dez" => Some(12),
+            _ => None,
+        }?;
+        let year: i32 = parts[1].parse().ok()?;
+        Some((year, month))
+    } else if parts.len() == 1 {
+        let year: i32 = parts[0].parse().ok()?;
+        Some((year, 1))
+    } else {
+        None
+    }
+}
+
+fn compute_role_months(
+    start_raw: Option<&str>,
+    end_raw: Option<&str>,
+    reference_year: i32,
+    reference_month: i32,
+) -> i64 {
+    let Some((start_year, start_month)) = parse_year_month(start_raw) else {
+        return 0;
+    };
+    let (end_year, end_month) =
+        parse_year_month(end_raw).unwrap_or((reference_year, reference_month));
+    let months = (end_year - start_year) * 12 + (end_month - start_month) + 1;
+    i64::from(months.max(1))
+}
+
 /// Validates and deterministically assembles Domain + Wilson inputs into `aggregate_snapshot` v1 rows.
 pub fn build_aggregate_snapshot_rows(
     domain: &DomainAggregateInputs,
@@ -377,6 +437,62 @@ pub fn build_aggregate_snapshot_rows(
     }
     push_map_metric(&mut rows, "issuer_counts", &issuers)?;
     push_map_metric(&mut rows, "certification_type_counts", &cert_types)?;
+
+    // Wilson role durations from experiences (inclusive month count).
+    let today = Utc::now().date_naive();
+    let mut role_totals: BTreeMap<String, i64> = BTreeMap::new();
+    for exp in &wilson.experiences {
+        let role = exp.role.as_deref().map(str::trim).unwrap_or("");
+        let company = exp.company.as_deref().map(str::trim).unwrap_or("");
+        let label = match (role.is_empty(), company.is_empty()) {
+            (false, false) => format!("{role} \u{00b7} {company}"),
+            (false, true) => role.to_string(),
+            (true, false) => company.to_string(),
+            (true, true) => continue,
+        };
+        let months = compute_role_months(
+            exp.start_date.as_deref(),
+            exp.end_date.as_deref(),
+            today.year(),
+            today.month() as i32,
+        );
+        if months > 0 {
+            *role_totals.entry(label).or_insert(0) += months;
+        }
+    }
+    push_map_metric(&mut rows, "role_durations", &role_totals)?;
+
+    // Domain homepage catalog snapshot and 28-day daily commits series.
+    let mut seen_catalog_keys = BTreeSet::new();
+    for entry in &domain.catalog_snapshot_rows {
+        let key = entry.key.trim();
+        if key.is_empty() || !seen_catalog_keys.insert(key.to_string()) || entry.value < 0 {
+            continue;
+        }
+        rows.push(AggregateRow {
+            metric: "homepage_catalog_snapshot".to_string(),
+            group_key: String::new(),
+            key: key.to_string(),
+            availability: entry.availability.clone(),
+            value: entry.value,
+            denominator: None,
+        });
+    }
+    let mut seen_commit_days = BTreeSet::new();
+    for entry in &domain.homepage_commits_daily {
+        let key = entry.key.trim();
+        if key.is_empty() || !seen_commit_days.insert(key.to_string()) || entry.value < 0 {
+            continue;
+        }
+        rows.push(AggregateRow {
+            metric: "homepage_commits_daily".to_string(),
+            group_key: String::new(),
+            key: key.to_string(),
+            availability: entry.availability.clone(),
+            value: entry.value,
+            denominator: None,
+        });
+    }
 
     // Enforce exact producer coverage and count consistency before publishing any records.
     if domain.project_languages.len() != domain.project_count {
@@ -1031,6 +1147,22 @@ impl AggregateSyncService {
         )
         .await?;
         created_total += marker_outcome.outcome.created;
+
+        if let Err(err) = crate::domain::reports::showcase(
+            &self.datasets,
+            project,
+            "technical-aggregates",
+            "en",
+            None,
+        )
+        .await
+        {
+            tracing::debug!(
+                project,
+                "technical-aggregates post-sync cache warm skipped: {}",
+                err
+            );
+        }
 
         Ok((
             AggregateSyncResult::Published {
