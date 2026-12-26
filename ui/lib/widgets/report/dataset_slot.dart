@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -178,7 +179,11 @@ class _DatasetSlotState extends State<DatasetSlot> {
             TextButton.icon(
               key: const Key('card_see_all'),
               onPressed: () => context.go(_fullViewUrl()),
-              icon: const Icon(Icons.open_in_full_rounded, size: 15),
+              icon: AsodyaIcon(
+                AsodyaIcons.maximize,
+                size: 14,
+                color: p.textPrimary,
+              ),
               label: Text(context.tr('see_all')),
             ),
           ),
@@ -210,9 +215,9 @@ class _DatasetSlotState extends State<DatasetSlot> {
               label: Text('$active'),
               backgroundColor: p.accent,
               textColor: p.onAccent,
-              child: Icon(
-                Icons.tune_rounded,
-                size: 18,
+              child: AsodyaIcon(
+                AsodyaIcons.filter,
+                size: 17,
                 color: _filtersOpen || active > 0 ? p.accent : p.textMuted,
               ),
             ),
@@ -264,7 +269,11 @@ class _DatasetSlotState extends State<DatasetSlot> {
                       _key = null;
                       _load(widget.language ?? context.langCode, force: true);
                     }),
-                    icon: const Icon(Icons.refresh_rounded, size: 14),
+                    icon: AsodyaIcon(
+                      AsodyaIcons.refresh,
+                      size: 14,
+                      color: p.textPrimary,
+                    ),
                     label: Text(context.tr('retry')),
                   ),
                 ),
@@ -372,11 +381,9 @@ class _GatedChartSkeleton extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 20),
-            Icon(
-              needsAdmin
-                  ? Icons.admin_panel_settings_outlined
-                  : Icons.lock_outline_rounded,
-              size: 28,
+            AsodyaIcon(
+              needsAdmin ? AsodyaIcons.shield : AsodyaIcons.lock,
+              size: 26,
               color: p.textMuted,
             ),
             const SizedBox(height: 10),

@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -14,8 +15,8 @@ class Crumb {
 }
 
 /// Small breadcrumb trail shown at the top of every page. It shows the hierarchy
-/// (not the history), uses '>' separators, never wraps, and keeps the last two
-/// levels on narrow screens.
+/// (not the history), uses Spectrum 2 chevron separators, never wraps, and keeps
+/// the last two levels on narrow screens.
 class Breadcrumbs extends StatelessWidget {
   final List<Crumb> crumbs;
 
@@ -29,7 +30,7 @@ class Breadcrumbs extends StatelessWidget {
       container: true,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final narrow = constraints.maxWidth < 600;
+          final narrow = constraints.maxWidth < AsodyaSpacing.tabletMinWidth;
           final visible = narrow && crumbs.length > 2
               ? crumbs.sublist(crumbs.length - 2)
               : crumbs;
@@ -62,9 +63,7 @@ class Breadcrumbs extends StatelessWidget {
                         'shell.breadcrumb.open',
                         InkWell(
                           key: Key('crumb_${crumbs.indexOf(c)}'),
-                          borderRadius: BorderRadius.circular(
-                            ReportPalette.controlRadius,
-                          ),
+                          borderRadius: AsodyaRadius.controlBorder,
                           onTap: () => context.go(c.route!),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(vertical: 2),
@@ -93,6 +92,6 @@ class Breadcrumbs extends StatelessWidget {
 
   Widget _separator(ReportPalette p) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 6),
-    child: Icon(Icons.chevron_right_rounded, size: 15, color: p.textMuted),
+    child: AsodyaIcon(AsodyaIcons.chevronRight, size: 14, color: p.textMuted),
   );
 }

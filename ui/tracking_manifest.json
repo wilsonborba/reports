@@ -603,6 +603,48 @@
       "source": "ui/lib/widgets/shell/top_bar.dart (existing semantic labels only)"
     },
     {
+      "id": "shell.navigation.about",
+      "label": "Shell navigation about",
+      "path": "shell > navigation > about",
+      "description": "Interaction for shell navigation about",
+      "source": "ui/lib/widgets/shell/top_bar.dart"
+    },
+    {
+      "id": "shell.sidebar.profile",
+      "label": "Shell sidebar profile",
+      "path": "shell > sidebar > profile",
+      "description": "Interaction for shell sidebar profile",
+      "source": "ui/lib/widgets/shell/sidebar.dart"
+    },
+    {
+      "id": "shell.sidebar.support",
+      "label": "Shell sidebar support",
+      "path": "shell > sidebar > support",
+      "description": "Interaction for shell sidebar support",
+      "source": "ui/lib/widgets/shell/sidebar.dart"
+    },
+    {
+      "id": "shell.account.profile",
+      "label": "Shell account profile",
+      "path": "shell > account > profile",
+      "description": "Interaction for shell account profile",
+      "source": "ui/lib/widgets/shell/top_bar.dart"
+    },
+    {
+      "id": "shell.account.support",
+      "label": "Shell account support",
+      "path": "shell > account > support",
+      "description": "Interaction for shell account support",
+      "source": "ui/lib/widgets/shell/top_bar.dart"
+    },
+    {
+      "id": "shell.account.signin",
+      "label": "Shell account signin",
+      "path": "shell > account > signin",
+      "description": "Interaction for shell account signin",
+      "source": "ui/lib/widgets/shell/top_bar.dart"
+    },
+    {
       "id": "shell.navigation.projects",
       "label": "Shell navigation projects",
       "path": "shell > navigation > projects",

@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -238,9 +239,7 @@ class _BoardEditorState extends State<BoardEditor> {
                         color: col >= l.usedCols || row >= l.usedRows
                             ? p.accent.withValues(alpha: 0.06)
                             : p.surfaceAlt.withValues(alpha: 0.35),
-                        borderRadius: BorderRadius.circular(
-                          ReportPalette.surfaceRadius,
-                        ),
+                        borderRadius: AsodyaRadius.cardBorder,
                         border: Border.all(
                           color:
                               (col >= l.usedCols || row >= l.usedRows
@@ -293,9 +292,7 @@ class _BoardEditorState extends State<BoardEditor> {
                                   ),
                                   decoration: BoxDecoration(
                                     color: p.surface,
-                                    borderRadius: BorderRadius.circular(
-                                      ReportPalette.surfaceRadius,
-                                    ),
+                                    borderRadius: AsodyaRadius.cardBorder,
                                     border: Border.all(
                                       color: focused ? p.accent : p.border,
                                       width: focused ? 2 : 1,
@@ -332,9 +329,9 @@ class _BoardEditorState extends State<BoardEditor> {
                                                   ),
                                                 ),
                                               ),
-                                              Icon(
-                                                Icons.drag_indicator_rounded,
-                                                size: 18,
+                                              AsodyaIcon(
+                                                AsodyaIcons.more,
+                                                size: 16,
                                                 color: p.textMuted,
                                               ),
                                             ],
@@ -352,9 +349,8 @@ class _BoardEditorState extends State<BoardEditor> {
                                           ),
                                           decoration: BoxDecoration(
                                             color: p.accent,
-                                            borderRadius: BorderRadius.circular(
-                                              ReportPalette.controlRadius,
-                                            ),
+                                            borderRadius:
+                                                AsodyaRadius.tagBorder,
                                           ),
                                           child: Text(
                                             '${item.colSpan} × ${item.rowSpan}',
@@ -443,9 +439,7 @@ class _BoardEditorState extends State<BoardEditor> {
                         color: (valid ? p.accent : p.negative).withValues(
                           alpha: 0.12,
                         ),
-                        borderRadius: BorderRadius.circular(
-                          ReportPalette.surfaceRadius,
-                        ),
+                        borderRadius: AsodyaRadius.cardBorder,
                         border: Border.all(
                           color: valid ? p.accent : p.negative,
                           width: 2,
