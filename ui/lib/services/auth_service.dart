@@ -59,7 +59,7 @@ class AuthService {
       'url_app': returnOrigin,
       'two_fa_auth': false,
       'primary_color': '#0B0C10',
-      'secondary_color': '#12151E',
+      'secondary_color': '#14161D',
       'tertiary_color': '#8C52FF',
       'quartary_color': null,
       'created_at': DateTime.now().toUtc().toIso8601String(),

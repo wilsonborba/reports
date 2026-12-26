@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import '../../l10n/strings.dart';
@@ -144,7 +145,7 @@ class SectionBoardState extends State<SectionBoard> {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: p.accent.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
+        borderRadius: AsodyaRadius.controlBorder,
         border: Border.all(color: p.accent.withValues(alpha: 0.5)),
       ),
       child: Wrap(
@@ -283,7 +284,11 @@ class SectionBoardState extends State<SectionBoard> {
               TextButton.icon(
                 key: const Key('edit_layout'),
                 onPressed: startEdit,
-                icon: const Icon(Icons.dashboard_customize_outlined, size: 16),
+                icon: AsodyaIcon(
+                  AsodyaIcons.kanban,
+                  size: 16,
+                  color: context.palette.textPrimary,
+                ),
                 label: Text(context.tr('edit_layout')),
               ),
             ),

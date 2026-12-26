@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -5,8 +6,8 @@ import 'package:flutter/services.dart';
 import '../../l10n/strings.dart';
 import '../../themes/report_palette.dart';
 
-/// Carousel of project tiles: arrows, arrow keys and swipe (mouse drag too), no autoplay.
-/// Desktop shows 2 tiles and a part of the next one; phones show 1 tile.
+/// Carousel of project tiles: Spectrum 2 arrows, arrow keys, and swipe (mouse drag too),
+/// no autoplay. Desktop shows 2 tiles and a peek; phones show 1 tile.
 class ProjectCarousel extends StatefulWidget {
   final int count;
   final Widget Function(BuildContext context, int index, double height)
@@ -80,7 +81,6 @@ class _ProjectCarouselState extends State<ProjectCarousel> {
     return LayoutBuilder(
       builder: (context, c) {
         final visible = ProjectCarousel.visibleFor(c.maxWidth);
-        // 2 tiles and a 6% peek on desktop; 1 tile and a small peek on phones.
         final fraction = visible == 2 ? 0.47 : 0.92;
         final controller = _controllerFor(fraction);
         final last = (widget.count - visible).clamp(0, widget.count);
@@ -88,7 +88,7 @@ class _ProjectCarouselState extends State<ProjectCarousel> {
         final page = _page.clamp(0, last);
         Widget arrow(
           Key key,
-          IconData icon,
+          AsodyaIconData icon,
           String tip,
           int to,
           bool enabled,
@@ -99,14 +99,16 @@ class _ProjectCarouselState extends State<ProjectCarousel> {
             tooltip: tip,
             onPressed: enabled ? () => _go(to, last) : null,
             style: IconButton.styleFrom(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(
-                  ReportPalette.controlRadius,
-                ),
+              shape: const RoundedRectangleBorder(
+                borderRadius: AsodyaRadius.controlBorder,
               ),
               side: BorderSide(color: p.border),
             ),
-            icon: Icon(icon),
+            icon: AsodyaIcon(
+              icon,
+              size: 18,
+              color: enabled ? p.textPrimary : p.textMuted.withValues(alpha: 0.4),
+            ),
           ),
         );
         return Focus(
@@ -134,7 +136,6 @@ class _ProjectCarouselState extends State<ProjectCarousel> {
                     key: const Key('carousel'),
                     height: height,
                     child: ScrollConfiguration(
-                      // Mouse drag swipes too.
                       behavior: ScrollConfiguration.of(
                         context,
                       ).copyWith(dragDevices: PointerDeviceKind.values.toSet()),
@@ -155,7 +156,6 @@ class _ProjectCarouselState extends State<ProjectCarousel> {
               const SizedBox(height: 16),
               Row(
                 children: [
-                  // Position marks; a tap goes to that tile.
                   Expanded(
                     child: Wrap(
                       spacing: 6,
@@ -190,7 +190,7 @@ class _ProjectCarouselState extends State<ProjectCarousel> {
                   ),
                   arrow(
                     const Key('carousel_prev'),
-                    Icons.chevron_left_rounded,
+                    AsodyaIcons.chevronLeft,
                     context.tr('previous_project'),
                     page - 1,
                     page > 0,
@@ -198,7 +198,7 @@ class _ProjectCarouselState extends State<ProjectCarousel> {
                   const SizedBox(width: 8),
                   arrow(
                     const Key('carousel_next'),
-                    Icons.chevron_right_rounded,
+                    AsodyaIcons.chevronRight,
                     context.tr('next_project'),
                     page + 1,
                     page < last,

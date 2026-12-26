@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 import '../l10n/strings.dart';
 import '../layouts/report_layout.dart';
@@ -43,9 +44,9 @@ class _EmbedViewState extends State<EmbedView> {
   Widget _buildContent(BuildContext context) => FutureBuilder<ReportView>(future:report,builder:(context,snapshot) {
     if(snapshot.hasError) {
       return Scaffold(body:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        const Icon(Icons.error_outline),
+        AsodyaIcon(AsodyaIcons.error, size: 28, color: Theme.of(context).colorScheme.error),
         const SizedBox(height:8),
-        TextButton.icon(key:const Key('embed_retry'),onPressed:()=>setState((){report=load(force:true);}),icon:const Icon(Icons.refresh_rounded,size:14),label:Text(context.tr('retry')))
+        TextButton.icon(key:const Key('embed_retry'),onPressed:()=>setState((){report=load(force:true);}),icon:AsodyaIcon(AsodyaIcons.refresh,size:14,color:Theme.of(context).colorScheme.onSurface),label:Text(context.tr('retry')))
       ])));
     }
     if(!snapshot.hasData) {

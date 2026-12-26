@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../l10n/strings.dart';
@@ -180,7 +181,10 @@ class _ReportPageViewState extends State<ReportPageView> {
                 const SizedBox(height: 18),
               ],
               if (sections.isEmpty)
-                StateMessage(icon: Icons.inbox_outlined, title: context.tr('no_data'))
+                StateMessage(
+                  visualState: AsodyaVisualState.analytics,
+                  title: context.tr('no_data'),
+                )
               else
                 SeriesColorScope(
                   map: _colors,

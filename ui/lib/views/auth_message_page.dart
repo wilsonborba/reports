@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +7,7 @@ import '../services/auth_service.dart';
 import '../themes/report_palette.dart';
 
 /// Simple centered page of the login flow (no shell, no session needed).
+/// Uses Cyber 3D [AsodyaEmptyState] when not busy and respects fixed `560px` max width.
 class AuthMessagePage extends StatelessWidget {
   final IconData icon;
   final String title;
@@ -31,19 +33,63 @@ class AuthMessagePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final primaryBtn = (actionLabel != null && onAction != null)
+        ? track(
+            'auth.message.action',
+            FilledButton(
+              key: const Key('auth_action'),
+              onPressed: onAction,
+              child: Text(actionLabel!),
+            ),
+          )
+        : null;
+    final homeBtn = showHomeLink
+        ? track(
+            'auth.message.home',
+            TextButton(
+              key: const Key('auth_home_link'),
+              onPressed: () => context.go(AuthRoutes.home),
+              child: Text(context.tr('auth_go_home')),
+            ),
+          )
+        : null;
+
+    if (!busy) {
+      return Scaffold(
+        backgroundColor: p.canvas,
+        body: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: AsodyaSpacing.formMaxWidth,
+              ),
+              child: AsodyaEmptyState(
+                state: AsodyaVisualState.error,
+                title: title,
+                body: text,
+                primaryAction: primaryBtn,
+                secondaryAction: homeBtn,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: p.canvas,
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
+            constraints: const BoxConstraints(
+              maxWidth: AsodyaSpacing.formMaxWidth,
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                busy
-                    ? const CircularProgressIndicator()
-                    : Icon(icon, size: 44, color: p.textMuted),
+                const CircularProgressIndicator(),
                 const SizedBox(height: 20),
                 Text(
                   title,
@@ -65,27 +111,13 @@ class AuthMessagePage extends StatelessWidget {
                     height: 1.5,
                   ),
                 ),
-                if (actionLabel != null && onAction != null) ...[
+                if (primaryBtn != null) ...[
                   const SizedBox(height: 24),
-                  track(
-                    'auth.message.action',
-                    FilledButton(
-                      key: const Key('auth_action'),
-                      onPressed: onAction,
-                      child: Text(actionLabel!),
-                    ),
-                  ),
+                  primaryBtn,
                 ],
-                if (showHomeLink) ...[
+                if (homeBtn != null) ...[
                   const SizedBox(height: 24),
-                  track(
-                    'auth.message.home',
-                    TextButton(
-                      key: const Key('auth_home_link'),
-                      onPressed: () => context.go(AuthRoutes.home),
-                      child: Text(context.tr('auth_go_home')),
-                    ),
-                  ),
+                  homeBtn,
                 ],
               ],
             ),

@@ -438,6 +438,36 @@ const reportElements = <String, TrailElement>{
     label: 'Shell navigation overview',
     path: 'shell > navigation > overview',
   ),
+  'shell.navigation.about': TrailElement(
+    id: 'shell.navigation.about',
+    label: 'Shell navigation about',
+    path: 'shell > navigation > about',
+  ),
+  'shell.sidebar.profile': TrailElement(
+    id: 'shell.sidebar.profile',
+    label: 'Shell sidebar profile',
+    path: 'shell > sidebar > profile',
+  ),
+  'shell.sidebar.support': TrailElement(
+    id: 'shell.sidebar.support',
+    label: 'Shell sidebar support',
+    path: 'shell > sidebar > support',
+  ),
+  'shell.account.profile': TrailElement(
+    id: 'shell.account.profile',
+    label: 'Shell account profile',
+    path: 'shell > account > profile',
+  ),
+  'shell.account.support': TrailElement(
+    id: 'shell.account.support',
+    label: 'Shell account support',
+    path: 'shell > account > support',
+  ),
+  'shell.account.signin': TrailElement(
+    id: 'shell.account.signin',
+    label: 'Shell account signin',
+    path: 'shell > account > signin',
+  ),
   'shell.navigation.projects': TrailElement(
     id: 'shell.navigation.projects',
     label: 'Shell navigation projects',

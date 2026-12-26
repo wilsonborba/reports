@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:reports_ui/core/config.dart';
 import 'package:reports_ui/widgets/public/code_panel.dart';
 import 'package:reports_ui/widgets/public/flow_diagram.dart';
+import 'package:reports_ui/widgets/public/public_layout.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'support/fake_api.dart';
 import 'support/public_app.dart';
@@ -28,12 +30,16 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the contact step opens the contact page', (tester) async {
+  testWidgets('the contact step opens central Support with app=reports', (tester) async {
+    final launched = <String>[];
+    publicLinkLauncher = (url) async => launched.add(url);
+    addTearDown(() => publicLinkLauncher = null);
     await openPublic(tester, '/v1/home');
+    await tester.ensureVisible(find.byKey(const Key('cta_contact')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('cta_contact')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const Key('home_project_cortex')), findsNothing);
-    expect(find.text('Contact us'), findsWidgets);
+    expect(launched, [ReportsConfig.supportAppUrl]);
   });
 
   testWidgets('the overview fits a phone at 390 px in Thai', (tester) async {

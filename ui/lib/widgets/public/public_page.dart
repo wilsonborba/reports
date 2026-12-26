@@ -1,14 +1,17 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/build_info.dart';
+import '../../core/config.dart';
 import '../../l10n/strings.dart';
 import '../../models/catalog.dart';
 import '../../models/site.dart';
 import '../../routes.dart';
-import '../../core/build_info.dart';
 import '../../services/catalog_service.dart';
 import '../../themes/report_palette.dart';
 import '../brand/asodya_brand.dart';
+import '../shell/top_bar.dart';
 import 'public_layout.dart';
 
 /// Topics of the Science pages: route id and title key, in menu order.
@@ -35,8 +38,108 @@ class PublicData {
   });
 }
 
-/// Frame of a public page: loads the projects and the company block once per language,
-/// then shows the sections of the page and the footer in one scroll view.
+/// Secondary sub-navigation strip under the canonical Top Bar so visitors can jump
+/// directly between Overview, Projects, Reports hub, Science math pages, and Architecture
+/// while keeping the primary Top Bar strictly canonical (`Overview | About | Contact`).
+class PublicSubNav extends StatelessWidget {
+  const PublicSubNav({super.key});
+
+  bool _matches(PublicTab tab, String path) {
+    if (tab.route == AppRoutes.home) {
+      return path == AppRoutes.home || path == '${AppRoutes.home}/';
+    }
+    return path.startsWith(tab.route);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final router = GoRouter.maybeOf(context);
+    if (router == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: router.routerDelegate,
+      builder: (context, _) {
+        final path = router.state.uri.path;
+        final p = context.palette;
+        return Container(
+          key: const Key('public_sub_nav'),
+          decoration: BoxDecoration(
+            color: p.surface,
+            border: Border(bottom: BorderSide(color: p.border)),
+          ),
+          padding: EdgeInsets.symmetric(
+            horizontal: PublicLayout.gutter(context),
+          ),
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: PublicLayout.maxContent,
+              ),
+              child: SizedBox(
+                width: double.infinity,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final tab in TopBar.drawerSubTabs)
+                        _SubNavTab(
+                          tab: tab,
+                          selected: _matches(tab, path),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SubNavTab extends StatelessWidget {
+  final PublicTab tab;
+  final bool selected;
+
+  const _SubNavTab({required this.tab, required this.selected});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Semantics(
+      selected: selected,
+      link: true,
+      child: InkWell(
+        key: Key('sub_tab_${tab.id}'),
+        onTap: () => context.go(tab.route),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: selected ? p.accent : Colors.transparent,
+                width: 3,
+              ),
+            ),
+          ),
+          child: Text(
+            context.tr(tab.labelKey),
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+              color: selected ? p.textPrimary : p.textMuted,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Frame of a public page: loads the projects once per language, then shows the
+/// Overview sub-navigation strip, page sections, and canonical footer.
 class PublicPage extends StatefulWidget {
   final List<Widget> Function(BuildContext context, PublicData data) sections;
 
@@ -54,7 +157,6 @@ class _PublicPageState extends State<PublicPage> {
     if (lang == _lang) return;
     _lang = lang;
     final service = CatalogService.instance;
-    // A page still shows its texts and the company block when the catalog call fails.
     _future = service
         .projects(lang: lang)
         .then((p) => PublicData(projects: p.items))
@@ -76,6 +178,7 @@ class _PublicPageState extends State<PublicPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const PublicSubNav(),
               ...widget.sections(context, data),
               PublicFooter(data: data),
             ],
@@ -86,18 +189,25 @@ class _PublicPageState extends State<PublicPage> {
   }
 }
 
-/// Footer with link columns (Company, Projects, Science, Developers, Contact) and a bottom line.
-/// The project links and the company data come from the API.
+/// Canonical Asodya v3 public footer with locked Reports brand, project/science/developer
+/// links, central legal and support links (`Privacy`, `Terms`, `Consent`, `Support`,
+/// `About`), and Rule 29 single-line version stamp (`v{version} · YYYY-MM-DD HH:mm:ss ICT`).
 class PublicFooter extends StatelessWidget {
   final PublicData data;
 
-  const PublicFooter({super.key, required this.data});
+  /// Optional explicit stamp override for tests; defaults to Rule 29 [buildLabel].
+  final String? stamp;
+
+  const PublicFooter({super.key, required this.data, this.stamp});
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     final site = data.site;
     final company = site.companyName ?? context.tr('pub_company_fallback');
+    final resolvedStamp = stamp ?? buildLabel;
+    final deployedAt = stamp == null ? buildDeployedAt : null;
+
     Widget column(String key, String title, List<Widget> links) => Column(
       key: Key('footer_$key'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -114,21 +224,28 @@ class PublicFooter extends StatelessWidget {
         ...links,
       ],
     );
+
     final columns = [
       column('company', context.tr('pub_footer_company'), [
         _FooterLink(
           context.tr('pub_nav_overview'),
           () => context.go(AppRoutes.home),
         ),
-        if (site.websiteUrl != null)
-          _FooterLink(
-            company,
-            () => openPublicLink(site.websiteUrl!),
-            external: true,
-          ),
         _FooterLink(
           context.tr('pub_nav_reports'),
           () => context.go(AppRoutes.menu),
+        ),
+        _FooterLink(
+          context.tr('pub_footer_about'),
+          () => openPublicLink(ReportsConfig.aboutUrl),
+          linkKey: const Key('footer_link_about'),
+          external: true,
+        ),
+        _FooterLink(
+          context.tr('pub_footer_support'),
+          () => openPublicLink(ReportsConfig.supportAppUrl),
+          linkKey: const Key('footer_link_support'),
+          external: true,
         ),
       ]),
       column('projects', context.tr('pub_nav_projects'), [
@@ -163,23 +280,25 @@ class PublicFooter extends StatelessWidget {
           external: true,
         ),
       ]),
-      column('contact', context.tr('pub_nav_contact'), [
+      column('legal', context.tr('pub_footer_legal'), [
         _FooterLink(
-          context.tr('pub_footer_contact_page'),
-          () => context.go(AppRoutes.homeContact),
+          context.tr('pub_footer_privacy'),
+          () => openPublicLink(ReportsConfig.privacyUrl),
+          linkKey: const Key('footer_link_privacy'),
+          external: true,
         ),
-        if (site.email != null)
-          _FooterLink(
-            site.email!,
-            () => openPublicLink('mailto:${site.email}'),
-          ),
-        if (site.phone != null)
-          _FooterLink(
-            site.phone!,
-            () => openPublicLink(
-              'tel:${site.phone!.replaceAll(RegExp(r'[^0-9+]'), '')}',
-            ),
-          ),
+        _FooterLink(
+          context.tr('pub_footer_terms'),
+          () => openPublicLink(ReportsConfig.termsUrl),
+          linkKey: const Key('footer_link_terms'),
+          external: true,
+        ),
+        _FooterLink(
+          context.tr('pub_footer_consent'),
+          () => openPublicLink(ReportsConfig.consentUrl),
+          linkKey: const Key('footer_link_consent'),
+          external: true,
+        ),
         for (final s in site.social)
           _FooterLink(
             socialName(s.network),
@@ -188,13 +307,18 @@ class PublicFooter extends StatelessWidget {
           ),
       ]),
     ];
+
     final width = PublicLayout.width(context);
     final cols = width < PublicLayout.md
         ? 1
         : (width < PublicLayout.lg ? 2 : columns.length);
+
     return Container(
       key: const Key('public_footer'),
-      color: p.surface,
+      decoration: BoxDecoration(
+        color: p.surface,
+        border: Border(top: BorderSide(color: p.border)),
+      ),
       padding: EdgeInsets.symmetric(
         horizontal: PublicLayout.gutter(context),
         vertical: 48,
@@ -205,7 +329,7 @@ class PublicFooter extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const AsodyaBrand(logoSize: 34),
+              const AsodyaBrand(logoSize: 32),
               const SizedBox(height: 32),
               LayoutBuilder(
                 builder: (context, c) {
@@ -223,11 +347,12 @@ class PublicFooter extends StatelessWidget {
               Divider(height: 1, color: p.border),
               const SizedBox(height: 20),
               Wrap(
-                spacing: 24,
+                spacing: 20,
                 runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    '© ${DateTime.now().year} $company',
+                    '\u00A9 ${DateTime.now().year} $company',
                     style: TextStyle(fontSize: 12.5, color: p.textMuted),
                   ),
                   if (site.companyTagline != null)
@@ -235,11 +360,27 @@ class PublicFooter extends StatelessWidget {
                       site.companyTagline!,
                       style: TextStyle(fontSize: 12.5, color: p.textMuted),
                     ),
-                  if (buildLabel.isNotEmpty)
-                    Text(
-                      buildLabel,
+                  if (deployedAt != null)
+                    AsodyaVersionLabel(
                       key: const Key('public_deploy_stamp'),
-                      style: TextStyle(fontSize: 12.5, color: p.textMuted),
+                      version: ReportsConfig.appVersion,
+                      deployedAt: deployedAt,
+                      style: AsodyaTypography.monoStyle(
+                        fontSize: 12,
+                        color: p.textMuted,
+                      ),
+                    )
+                  else if (resolvedStamp.isNotEmpty)
+                    Text(
+                      resolvedStamp,
+                      key: const Key('public_deploy_stamp'),
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: AsodyaTypography.monoStyle(
+                        fontSize: 12,
+                        color: p.textMuted,
+                      ),
                     ),
                 ],
               ),
@@ -270,8 +411,14 @@ class _FooterLink extends StatelessWidget {
   final String label;
   final VoidCallback onTap;
   final bool external;
+  final Key? linkKey;
 
-  const _FooterLink(this.label, this.onTap, {this.external = false});
+  const _FooterLink(
+    this.label,
+    this.onTap, {
+    this.external = false,
+    this.linkKey,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -281,6 +428,7 @@ class _FooterLink extends StatelessWidget {
       child: track(
         'public.footer.open',
         InkWell(
+          key: linkKey,
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
@@ -295,7 +443,11 @@ class _FooterLink extends StatelessWidget {
                 ),
                 if (external) ...[
                   const SizedBox(width: 6),
-                  Icon(Icons.open_in_new_rounded, size: 13, color: p.textMuted),
+                  AsodyaIcon(
+                    AsodyaIcons.externalLink,
+                    size: 12,
+                    color: p.textMuted,
+                  ),
                 ],
               ],
             ),

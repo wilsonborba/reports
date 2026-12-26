@@ -57,6 +57,20 @@ class ReportsConfig {
 
   static const String appVersion = String.fromEnvironment(
     'APP_VERSION',
-    defaultValue: '2.0.0',
+    defaultValue: '3.6.0',
   );
+
+  /// Canonical Asodya central portal and legal URLs.
+  static const String asodyaBaseUrl = 'https://asodya.com';
+  static const String aboutUrl = '$asodyaBaseUrl/about';
+  static const String privacyUrl = '$asodyaBaseUrl/privacy-policy';
+  static const String termsUrl = '$asodyaBaseUrl/terms-of-service';
+  static const String consentUrl = '$asodyaBaseUrl/consent';
+  static const String profileUrl = 'https://profile.asodya.com';
+  static const String supportUrl = 'https://supports.asodya.com';
+  static const String supportAppUrl = '$supportUrl?app=$appIdentifier';
+
+  /// Shared user avatar URL served by api_for_apps (`GET /user/avatar/v1/{user_uuid_id}`).
+  static String userAvatarUrl(String userUuidId) =>
+      '$gatewayBaseUrl/user/avatar/v1/$userUuidId';
 }

@@ -1,7 +1,9 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/config.dart';
 import '../../l10n/strings.dart';
 import '../../models/catalog.dart';
 import '../../routes.dart';
@@ -9,9 +11,12 @@ import '../../services/catalog_service.dart';
 import '../../services/session_store.dart';
 import '../../themes/report_palette.dart';
 import '../brand/brand_mark.dart';
+import '../public/public_layout.dart';
 import 'sidebar_identity.dart';
 
-/// Collapsible left sidebar. An arrow opens and closes it (no burger icon).
+/// Collapsible left sidebar with Spectrum 2 icons, asymmetric `0px` active indicator,
+/// canonical `Profile` (`https://profile.asodya.com`) and `Support`
+/// (`https://supports.asodya.com?app=reports`) links, and Rule 29 version stamp.
 /// Open: 240 px with labels. Closed: 64 px with icons and tooltips. Hidden under 768 px.
 class Sidebar extends StatefulWidget {
   final String? project;
@@ -68,7 +73,6 @@ class _SidebarState extends State<Sidebar> {
     if (_loadedFor == key) return;
     _loadedFor = key;
     final catalog = CatalogService.instance;
-    // Every viewer sees the whole catalog; the engine decides which reports each one reads.
     _projects = catalog.projects(lang: lang);
     _reports = widget.project == null
         ? null
@@ -134,7 +138,7 @@ class _SidebarState extends State<Sidebar> {
                       _group(
                         context,
                         key: 'projects',
-                        icon: Icons.apps_rounded,
+                        icon: AsodyaIcons.apps,
                         label: context.tr('projects'),
                         open: _projectsOpen,
                         onToggle: () =>
@@ -159,7 +163,32 @@ class _SidebarState extends State<Sidebar> {
                     ],
                   ),
                 ),
-                // Signed-in user and deploy time.
+                Divider(height: 1, color: p.border),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _externalLink(
+                        context,
+                        key: 'profile',
+                        trackId: 'shell.sidebar.profile',
+                        icon: AsodyaIcons.userAvatar,
+                        label: context.tr('nav_profile'),
+                        url: ReportsConfig.profileUrl,
+                      ),
+                      _externalLink(
+                        context,
+                        key: 'support',
+                        trackId: 'shell.sidebar.support',
+                        icon: AsodyaIcons.support,
+                        label: context.tr('nav_support'),
+                        url: ReportsConfig.supportAppUrl,
+                      ),
+                    ],
+                  ),
+                ),
                 SidebarFooter(open: _open),
               ],
             );
@@ -178,8 +207,9 @@ class _SidebarState extends State<Sidebar> {
       IconButton(
         key: const Key('sidebar_toggle'),
         tooltip: context.tr(_open ? 'close_sidebar' : 'open_sidebar'),
-        icon: Icon(
-          _open ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+        icon: AsodyaIcon(
+          _open ? AsodyaIcons.chevronLeft : AsodyaIcons.chevronRight,
+          size: 18,
           color: p.textMuted,
         ),
         onPressed: () => _setOpen(!_open),
@@ -227,7 +257,7 @@ class _SidebarState extends State<Sidebar> {
       _item(
         context,
         key: 'overview',
-        icon: Icons.space_dashboard_outlined,
+        icon: AsodyaIcons.dashboard,
         label: context.tr('overview'),
         route: AppRoutes.project(project),
         active: widget.report == null,
@@ -240,7 +270,7 @@ class _SidebarState extends State<Sidebar> {
           return _group(
             context,
             key: 'reports',
-            icon: Icons.insert_chart_outlined_rounded,
+            icon: AsodyaIcons.chartBar,
             label: context.tr('reports'),
             open: _reportsOpen || reports.any((r) => r.slug == widget.report),
             onToggle: () => setState(() => _reportsOpen = !_reportsOpen),
@@ -258,7 +288,7 @@ class _SidebarState extends State<Sidebar> {
                 _item(
                   context,
                   key: 'see_all',
-                  icon: Icons.arrow_forward_rounded,
+                  icon: AsodyaIcons.arrowRight,
                   label: context.tr('see_all'),
                   route: AppRoutes.project(project),
                   nested: true,
@@ -271,10 +301,68 @@ class _SidebarState extends State<Sidebar> {
     ];
   }
 
+  Widget _externalLink(
+    BuildContext context, {
+    required String key,
+    required String trackId,
+    required AsodyaIconData icon,
+    required String label,
+    required String url,
+  }) {
+    final p = context.palette;
+    if (!_open) {
+      return _iconOnly(
+        context,
+        key: key,
+        trackId: trackId,
+        icon: icon,
+        label: label,
+        onTap: () => openPublicLink(url),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+      child: track(
+        trackId,
+        InkWell(
+          key: Key('nav_$key'),
+          borderRadius: AsodyaRadius.controlBorder,
+          onTap: () => openPublicLink(url),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(
+              children: [
+                AsodyaIcon(icon, size: 17, color: p.textMuted),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: p.textPrimary,
+                    ),
+                  ),
+                ),
+                AsodyaIcon(
+                  AsodyaIcons.externalLink,
+                  size: 13,
+                  color: p.textMuted,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _group(
     BuildContext context, {
     required String key,
-    required IconData icon,
+    required AsodyaIconData icon,
     required String label,
     required bool open,
     required VoidCallback onToggle,
@@ -302,7 +390,7 @@ class _SidebarState extends State<Sidebar> {
             'shell.sidebar.group',
             InkWell(
               key: Key('group_$key'),
-              borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
+              borderRadius: AsodyaRadius.controlBorder,
               onTap: onToggle,
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -311,7 +399,7 @@ class _SidebarState extends State<Sidebar> {
                 ),
                 child: Row(
                   children: [
-                    Icon(icon, size: 19, color: p.textMuted),
+                    AsodyaIcon(icon, size: 18, color: p.textMuted),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
@@ -326,9 +414,9 @@ class _SidebarState extends State<Sidebar> {
                     AnimatedRotation(
                       turns: open ? 0.5 : 0,
                       duration: const Duration(milliseconds: 150),
-                      child: Icon(
-                        Icons.expand_more_rounded,
-                        size: 18,
+                      child: AsodyaIcon(
+                        AsodyaIcons.chevronDown,
+                        size: 16,
                         color: p.textMuted,
                       ),
                     ),
@@ -356,7 +444,7 @@ class _SidebarState extends State<Sidebar> {
     required String key,
     required String label,
     String? route,
-    IconData? icon,
+    AsodyaIconData? icon,
     Widget? leading,
     bool active = false,
     bool nested = false,
@@ -369,7 +457,7 @@ class _SidebarState extends State<Sidebar> {
       return _iconOnly(
         context,
         key: key,
-        icon: icon ?? Icons.circle_outlined,
+        icon: icon ?? AsodyaIcons.chartBar,
         label: label,
         active: active,
         onTap: enabled ? () => context.go(route) : null,
@@ -380,48 +468,61 @@ class _SidebarState extends State<Sidebar> {
         : active
         ? p.textPrimary
         : (muted ? p.textMuted : p.textPrimary);
+    // Asymmetric 0px left corners when active left stripe is shown (AS3.RULE.02).
+    final radius = active
+        ? AsodyaRadius.forAccentEdge(
+            AsodyaAccentEdge.left,
+            baseRadius: AsodyaRadius.control,
+          )
+        : AsodyaRadius.controlBorder;
     return Padding(
       padding: EdgeInsets.fromLTRB(nested ? 22 : 8, 1, 8, 1),
       child: Material(
         color: active ? p.accent.withValues(alpha: 0.14) : Colors.transparent,
-        borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
-        child: track(
-          'shell.sidebar.navigate',
-          InkWell(
-            key: Key('nav_$key'),
-            borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
-            onTap: enabled ? () => context.go(route) : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              child: Row(
-                children: [
-                  if (leading != null) ...[leading, const SizedBox(width: 10)],
-                  if (leading == null && icon != null) ...[
-                    Icon(icon, size: nested ? 16 : 19, color: color),
-                    const SizedBox(width: 12),
+        borderRadius: radius,
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: active
+                ? Border(left: BorderSide(color: p.accent, width: 3))
+                : null,
+          ),
+          child: track(
+            'shell.sidebar.navigate',
+            InkWell(
+              key: Key('nav_$key'),
+              borderRadius: radius,
+              onTap: enabled ? () => context.go(route) : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                child: Row(
+                  children: [
+                    if (leading != null) ...[
+                      leading,
+                      const SizedBox(width: 10),
+                    ],
+                    if (leading == null && icon != null) ...[
+                      AsodyaIcon(icon, size: nested ? 15 : 18, color: color),
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: nested ? 12.5 : 13,
+                          fontWeight:
+                              active ? FontWeight.w700 : FontWeight.w500,
+                          color: color,
+                        ),
+                      ),
+                    ),
                   ],
-                  Expanded(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: nested ? 12.5 : 13,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                        color: color,
-                      ),
-                    ),
-                  ),
-                  if (active)
-                    Container(
-                      width: 4,
-                      height: 18,
-                      decoration: BoxDecoration(
-                        color: p.accent,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                ],
+                ),
               ),
             ),
           ),
@@ -433,31 +534,38 @@ class _SidebarState extends State<Sidebar> {
   Widget _iconOnly(
     BuildContext context, {
     required String key,
-    required IconData icon,
+    required AsodyaIconData icon,
     required String label,
+    String trackId = 'shell.sidebar.icon',
     bool active = false,
     VoidCallback? onTap,
   }) {
     final p = context.palette;
+    final radius = active
+        ? AsodyaRadius.forAccentEdge(
+            AsodyaAccentEdge.left,
+            baseRadius: AsodyaRadius.control,
+          )
+        : AsodyaRadius.controlBorder;
     return Tooltip(
       message: label,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         child: Material(
           color: active ? p.accent.withValues(alpha: 0.14) : Colors.transparent,
-          borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
+          borderRadius: radius,
           child: track(
-            'shell.sidebar.icon',
+            trackId,
             InkWell(
               key: Key('nav_$key'),
-              borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
+              borderRadius: radius,
               onTap: onTap,
               child: SizedBox(
                 height: 40,
                 child: Center(
-                  child: Icon(
+                  child: AsodyaIcon(
                     icon,
-                    size: 21,
+                    size: 19,
                     color: active ? p.accent : p.textMuted,
                   ),
                 ),

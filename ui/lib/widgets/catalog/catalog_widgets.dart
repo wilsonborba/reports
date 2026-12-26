@@ -1,55 +1,46 @@
+import 'dart:math' as math;
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../l10n/strings.dart';
 import '../../models/catalog.dart';
-import '../../themes/report_palette.dart';
 import '../../services/api_client.dart';
 import '../../services/auth_service.dart';
+import '../../themes/report_palette.dart';
 
 enum CatalogViewMode { grid, list }
 
+/// Data provenance tier badge aligned with Asodya v3 semantic tones (`real` = success,
+/// `hybrid` = info, `sample` = warning). Preserves 100% of data provenance semantics.
 class DataTierBadge extends StatelessWidget {
   final String tier;
   const DataTierBadge({super.key, required this.tier});
 
   @override
   Widget build(BuildContext context) {
-    final p = context.palette;
     final normalized = tier.toLowerCase();
     final key = normalized == 'real'
         ? 'data_tier_real'
         : normalized == 'hybrid'
         ? 'data_tier_hybrid'
         : 'data_tier_sample';
-    final color = normalized == 'real'
-        ? p.positive
+    final tone = normalized == 'real'
+        ? AsodyaBadgeTone.success
         : normalized == 'hybrid'
-        ? p.info
-        : p.warning;
-    return Container(
+        ? AsodyaBadgeTone.info
+        : AsodyaBadgeTone.warning;
+    return AsodyaBadge(
       key: Key('data_tier_$normalized'),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.18),
-        border: Border.all(color: color),
-        borderRadius: BorderRadius.circular(3),
-      ),
-      child: Text(
-        context.tr(key),
-        style: TextStyle(
-          color: color,
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
+      label: context.tr(key),
+      tone: tone,
+      showDot: true,
     );
   }
 }
 
-/// Data tier filter (Carbon inline dropdown): the label "Data" on the left, then the
-/// current value and a chevron, 40 px high like the search field next to it. The engine
-/// filters; this only picks the value it sends.
+/// Data tier filter (inline dropdown): the label "Data" on the left, then the
+/// current value and a Spectrum 2 chevron, 40 px high like the search field next to it.
 class TierFilter extends StatelessWidget {
   final List<String> tiers;
   final String? selected;
@@ -98,8 +89,9 @@ class TierFilter extends StatelessWidget {
             height: height,
             padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
+              color: p.surface,
               border: Border.all(color: selected == null ? p.border : p.accent),
-              borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
+              borderRadius: AsodyaRadius.controlBorder,
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -118,7 +110,11 @@ class TierFilter extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 6),
-                Icon(Icons.expand_more_rounded, size: 18, color: p.textMuted),
+                AsodyaIcon(
+                  AsodyaIcons.chevronDown,
+                  size: 16,
+                  color: p.textMuted,
+                ),
               ],
             ),
           ),
@@ -128,8 +124,8 @@ class TierFilter extends StatelessWidget {
   }
 }
 
-/// Read-only access tag (Carbon tag): "Members" for charts that any signed-in account
-/// opens, "Admin" for charts of the project admin or a grant. Public items have none.
+/// Read-only access badge: "Members" for charts that any signed-in account opens,
+/// "Admin" for charts of the project admin or a grant. Public items have none.
 class AccessTag extends StatelessWidget {
   /// Effective visibility from the engine: signed_in or restricted.
   final String visibility;
@@ -144,9 +140,7 @@ class AccessTag extends StatelessWidget {
     if (visibility != 'signed_in' && visibility != 'restricted') {
       return const SizedBox.shrink();
     }
-    final p = context.palette;
     final admin = visibility == 'restricted';
-    final color = admin ? p.caution : p.highlight;
     final text = count == null
         ? context.tr(admin ? 'access_tag_admin' : 'access_tag_members')
         : context.tr(
@@ -157,33 +151,13 @@ class AccessTag extends StatelessWidget {
       message: context.tr(
         admin ? 'access_tag_admin_hint' : 'access_tag_members_hint',
       ),
-      child: Container(
+      child: AsodyaBadge(
         key: Key('access_tag_$visibility'),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.16),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              admin
-                  ? Icons.admin_panel_settings_outlined
-                  : Icons.group_outlined,
-              size: 13,
-              color: p.textPrimary,
-            ),
-            const SizedBox(width: 4),
-            Text(
-              text,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: p.textPrimary,
-              ),
-            ),
-          ],
+        label: text,
+        tone: admin ? AsodyaBadgeTone.caution : AsodyaBadgeTone.info,
+        leading: AsodyaIcon(
+          admin ? AsodyaIcons.shield : AsodyaIcons.users,
+          size: 13,
         ),
       ),
     );
@@ -226,7 +200,7 @@ class ViewModeSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    Widget button(CatalogViewMode m, IconData icon, String tooltip) {
+    Widget button(CatalogViewMode m, AsodyaIconData icon, String tooltip) {
       final selected = m == mode;
       return Tooltip(
         message: tooltip,
@@ -234,20 +208,17 @@ class ViewModeSwitch extends StatelessWidget {
           'catalog.view.select',
           InkWell(
             key: Key('view_${m.name}'),
-            borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
+            borderRadius: AsodyaRadius.tagBorder,
             onTap: () => onChanged(m),
             child: Container(
               padding: const EdgeInsets.all(6),
-              // Carbon content switcher: the selected item is inverse, not the brand color.
               decoration: BoxDecoration(
                 color: selected ? p.textPrimary : Colors.transparent,
-                borderRadius: BorderRadius.circular(
-                  ReportPalette.controlRadius,
-                ),
+                borderRadius: AsodyaRadius.tagBorder,
               ),
-              child: Icon(
+              child: AsodyaIcon(
                 icon,
-                size: 18,
+                size: 17,
                 color: selected ? p.canvas : p.textMuted,
               ),
             ),
@@ -259,20 +230,21 @@ class ViewModeSwitch extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
+        color: p.surface,
         border: Border.all(color: p.border),
-        borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
+        borderRadius: AsodyaRadius.controlBorder,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           button(
             CatalogViewMode.grid,
-            Icons.grid_view_rounded,
+            AsodyaIcons.grid,
             context.tr('grid_view'),
           ),
           button(
             CatalogViewMode.list,
-            Icons.view_list_rounded,
+            AsodyaIcons.list,
             context.tr('list_view'),
           ),
         ],
@@ -307,7 +279,11 @@ class Pager extends StatelessWidget {
             key: const Key('page_previous'),
             tooltip: context.tr('previous_page'),
             onPressed: page > 1 ? () => onPage(page - 1) : null,
-            icon: const Icon(Icons.chevron_left_rounded),
+            icon: AsodyaIcon(
+              AsodyaIcons.chevronLeft,
+              size: 18,
+              color: page > 1 ? p.textPrimary : p.textMuted.withValues(alpha: 0.4),
+            ),
           ),
         ),
         Text(
@@ -320,7 +296,11 @@ class Pager extends StatelessWidget {
             key: const Key('page_next'),
             tooltip: context.tr('next_page'),
             onPressed: page < pages ? () => onPage(page + 1) : null,
-            icon: const Icon(Icons.chevron_right_rounded),
+            icon: AsodyaIcon(
+              AsodyaIcons.chevronRight,
+              size: 18,
+              color: page < pages ? p.textPrimary : p.textMuted.withValues(alpha: 0.4),
+            ),
           ),
         ),
       ],
@@ -328,37 +308,59 @@ class Pager extends StatelessWidget {
   }
 }
 
-/// Lays out cards in a responsive grid or a single-column list, using the full width.
+/// Lays out cards in a responsive no-stretch desktop grid or bounded list (`AS3.RULE.01`).
 class CatalogLayout extends StatelessWidget {
   final CatalogViewMode mode;
   final List<Widget> Function(bool compact) cards;
 
   const CatalogLayout({super.key, required this.mode, required this.cards});
 
+  /// Computes a bounded card width that never over-stretches past
+  /// [AsodyaSpacing.cardDefaultMaxWidth] (`560px`) on tablet or desktop screens.
+  static double cardWidthFor(double availableWidth) {
+    final columns = (availableWidth / 340).floor().clamp(1, 6);
+    final raw = (availableWidth - (columns - 1) * 16) / columns;
+    if (availableWidth >= AsodyaSpacing.tabletMinWidth) {
+      return math.min(raw, AsodyaSpacing.cardDefaultMaxWidth);
+    }
+    return raw;
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, c) {
         if (mode == CatalogViewMode.list) {
-          return Column(
-            children: [
-              for (final card in cards(true))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: card,
-                ),
-            ],
+          return Align(
+            alignment: Alignment.topLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: AsodyaSpacing.contentMaxWidth,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final card in cards(true))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: card,
+                    ),
+                ],
+              ),
+            ),
           );
         }
-        final columns = (c.maxWidth / 340).floor().clamp(1, 6);
-        final width = (c.maxWidth - (columns - 1) * 16) / columns;
-        return Wrap(
-          spacing: 16,
-          runSpacing: 16,
-          children: [
-            for (final card in cards(false))
-              SizedBox(width: width, child: card),
-          ],
+        final width = cardWidthFor(c.maxWidth);
+        return Align(
+          alignment: Alignment.topLeft,
+          child: Wrap(
+            spacing: 16,
+            runSpacing: 16,
+            children: [
+              for (final card in cards(false))
+                SizedBox(width: width, child: card),
+            ],
+          ),
         );
       },
     );
@@ -369,27 +371,62 @@ class _CardFrame extends StatelessWidget {
   final Key? cardKey;
   final VoidCallback? onTap;
   final Widget child;
+  final Color? accentColor;
 
-  const _CardFrame({this.cardKey, this.onTap, required this.child});
+  const _CardFrame({
+    this.cardKey,
+    this.onTap,
+    required this.child,
+    this.accentColor,
+  });
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final radius = accentColor == null
+        ? AsodyaRadius.cardBorder
+        : AsodyaRadius.forAccentEdge(
+            AsodyaAccentEdge.left,
+            baseRadius: AsodyaRadius.card,
+          );
     return Material(
       color: p.surface,
-      borderRadius: BorderRadius.circular(ReportPalette.surfaceRadius),
-      child: track(
-        'catalog.card.open',
-        InkWell(
-          key: cardKey,
-          borderRadius: BorderRadius.circular(ReportPalette.surfaceRadius),
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(ReportPalette.surfaceRadius),
-            ),
-            child: child,
+      borderRadius: radius,
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          border: Border.all(color: p.border),
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: Stack(
+            children: [
+              track(
+                'catalog.card.open',
+                InkWell(
+                  key: cardKey,
+                  borderRadius: radius,
+                  onTap: onTap,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      accentColor == null ? 16 : 19,
+                      16,
+                      16,
+                      16,
+                    ),
+                    child: child,
+                  ),
+                ),
+              ),
+              if (accentColor != null)
+                Positioned(
+                  top: 0,
+                  bottom: 0,
+                  left: 0,
+                  width: AsodyaRadius.accentStripeThickness,
+                  child: ColoredBox(color: accentColor!),
+                ),
+            ],
           ),
         ),
       ),
@@ -398,7 +435,7 @@ class _CardFrame extends StatelessWidget {
 }
 
 class _Chip extends StatelessWidget {
-  final IconData icon;
+  final AsodyaIconData icon;
   final String label;
 
   const _Chip(this.icon, this.label);
@@ -410,12 +447,12 @@ class _Chip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: p.surfaceAlt,
-        borderRadius: BorderRadius.circular(ReportPalette.surfaceRadius),
+        borderRadius: AsodyaRadius.tagBorder,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 13, color: p.textMuted),
+          AsodyaIcon(icon, size: 12, color: p.textMuted),
           const SizedBox(width: 4),
           Text(label, style: TextStyle(fontSize: 11.5, color: p.textMuted)),
         ],
@@ -445,7 +482,6 @@ class ReportCard extends StatelessWidget {
       spacing: 6,
       runSpacing: 6,
       children: [
-        // What opens the report or some of its charts (counts from the engine).
         if (report.visibility != 'public')
           AccessTag(visibility: report.visibility)
         else ...[
@@ -456,20 +492,20 @@ class ReportCard extends StatelessWidget {
         ],
         if (report.period != null)
           _Chip(
-            Icons.date_range_rounded,
-            '${_date(report.period!.start)} → ${_date(report.period!.end)}',
+            AsodyaIcons.calendar,
+            '${_date(report.period!.start)} \u2192 ${_date(report.period!.end)}',
           ),
         _Chip(
-          Icons.dataset_outlined,
+          AsodyaIcons.data,
           context.tr('dataset_count', {'n': report.datasetCount}),
         ),
         DataTierBadge(tier: report.dataTier),
         if (report.updatedAt.isNotEmpty)
           _Chip(
-            Icons.update_rounded,
+            AsodyaIcons.history,
             '${context.tr('updated')} ${_date(report.updatedAt)}',
           ),
-        for (final t in report.tags.take(3)) _Chip(Icons.sell_outlined, t),
+        for (final t in report.tags.take(3)) _Chip(AsodyaIcons.tag, t),
       ],
     );
     final title = Text(
@@ -490,12 +526,13 @@ class ReportCard extends StatelessWidget {
     );
     return _CardFrame(
       cardKey: Key('report_card_${report.slug}'),
+      accentColor: p.accent,
       onTap: onOpen,
       child: compact
           ? Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.insert_chart_outlined_rounded, color: p.textMuted),
+                AsodyaIcon(AsodyaIcons.chartBar, size: 20, color: p.textMuted),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -509,7 +546,11 @@ class ReportCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                Icon(Icons.chevron_right_rounded, color: p.textMuted),
+                AsodyaIcon(
+                  AsodyaIcons.chevronRight,
+                  size: 18,
+                  color: p.textMuted,
+                ),
               ],
             )
           : Column(
@@ -517,8 +558,9 @@ class ReportCard extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Icon(
-                      Icons.insert_chart_outlined_rounded,
+                    AsodyaIcon(
+                      AsodyaIcons.chartBar,
+                      size: 19,
                       color: p.textMuted,
                     ),
                     const Spacer(),
@@ -530,9 +572,10 @@ class ReportCard extends StatelessWidget {
                         color: p.textPrimary,
                       ),
                     ),
-                    Icon(
-                      Icons.chevron_right_rounded,
-                      size: 18,
+                    const SizedBox(width: 4),
+                    AsodyaIcon(
+                      AsodyaIcons.chevronRight,
+                      size: 16,
                       color: p.textPrimary,
                     ),
                   ],
@@ -549,62 +592,56 @@ class ReportCard extends StatelessWidget {
   }
 }
 
-/// Loading, error and empty states of a page.
+/// Cyber 3D empty, offline, and status state component powered by `asodya_ui`
+/// [AsodyaEmptyState] (`AS3.3D.FINAL`).
 class StateMessage extends StatelessWidget {
-  final IconData icon;
+  final IconData? icon;
+  final AsodyaVisualState? visualState;
   final String title;
   final String? detail;
   final VoidCallback? onRetry;
+  final Widget? primaryAction;
 
   const StateMessage({
     super.key,
-    required this.icon,
+    this.icon,
+    this.visualState,
     required this.title,
     this.detail,
     this.onRetry,
+    this.primaryAction,
   });
+
+  AsodyaVisualState _resolveState() {
+    if (visualState != null) return visualState!;
+    if (icon == Icons.cloud_off_rounded) return AsodyaVisualState.offline;
+    if (icon == Icons.search_off_rounded) return AsodyaVisualState.emptySearch;
+    if (icon == Icons.lock_outline_rounded || icon == Icons.login_rounded) {
+      return AsodyaVisualState.security;
+    }
+    if (icon == Icons.inbox_outlined) return AsodyaVisualState.analytics;
+    if (icon == Icons.contact_mail_outlined) {
+      return AsodyaVisualState.emptyTickets;
+    }
+    return AsodyaVisualState.emptyProjects;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final p = context.palette;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(40),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 40, color: p.textMuted),
-            const SizedBox(height: 12),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: p.textPrimary,
+    return AsodyaEmptyState(
+      state: _resolveState(),
+      title: title,
+      body: detail,
+      primaryAction: primaryAction,
+      secondaryAction: onRetry == null
+          ? null
+          : track(
+              'catalog.error.retry',
+              OutlinedButton(
+                onPressed: onRetry,
+                child: Text(context.tr('retry')),
               ),
             ),
-            if (detail != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                detail!,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: p.textMuted),
-              ),
-            ],
-            if (onRetry != null) ...[
-              const SizedBox(height: 14),
-              track(
-                'catalog.error.retry',
-                OutlinedButton(
-                  onPressed: onRetry,
-                  child: Text(context.tr('retry')),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
     );
   }
 }
@@ -630,33 +667,25 @@ class ApiErrorState extends StatelessWidget {
   Widget build(BuildContext context) {
     final e = error;
     if (e is ApiException && e.needsLogin) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            StateMessage(
-              key: const Key('state_login_needed'),
-              icon: Icons.login_rounded,
-              title: context.tr('access_login_title'),
-              detail: context.tr('access_login_detail'),
-            ),
-            track(
-              'catalog.session.login',
-              FilledButton(
-                key: const Key('state_sign_in'),
-                onPressed: () =>
-                    AuthService.instance.signIn(returnTo: returnTo),
-                child: Text(context.tr('sign_in')),
-              ),
-            ),
-          ],
+      return StateMessage(
+        key: const Key('state_login_needed'),
+        visualState: AsodyaVisualState.security,
+        title: context.tr('access_login_title'),
+        detail: context.tr('access_login_detail'),
+        primaryAction: track(
+          'catalog.session.login',
+          FilledButton(
+            key: const Key('state_sign_in'),
+            onPressed: () => AuthService.instance.signIn(returnTo: returnTo),
+            child: Text(context.tr('sign_in')),
+          ),
         ),
       );
     }
     if (e is ApiException && e.accessLimited) {
       return StateMessage(
         key: const Key('state_access_limited'),
-        icon: Icons.lock_outline_rounded,
+        visualState: AsodyaVisualState.security,
         title: context.tr('access_limited_title'),
         detail: context.tr('access_limited_detail'),
       );
@@ -664,13 +693,13 @@ class ApiErrorState extends StatelessWidget {
     if (e is ApiException && e.status == 404) {
       return StateMessage(
         key: const Key('state_not_found'),
-        icon: Icons.search_off_rounded,
+        visualState: AsodyaVisualState.emptySearch,
         title: context.tr('not_found'),
       );
     }
     return StateMessage(
       key: const Key('state_error'),
-      icon: Icons.cloud_off_rounded,
+      visualState: AsodyaVisualState.offline,
       title: context.tr('error_loading'),
       onRetry: onRetry,
     );
