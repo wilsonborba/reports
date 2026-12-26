@@ -34,7 +34,13 @@ class CatalogService {
   /// One project with its full Domain details (links, categories, statistics).
   Future<ProjectSummary?> project(String slug, {required String lang}) async {
     try {
-      final project = ProjectSummary.fromJson(await _cached('project:$slug:$lang', () => api.getJson('/projects/$slug', {'lang': lang}), persist: false));
+      final project = ProjectSummary.fromJson(
+        await _cached(
+          'project:$slug:$lang',
+          () => api.getJson('/projects/$slug', {'lang': lang}),
+          persist: true,
+        ),
+      );
       CatalogBrands.instance.update([project]);
       return project;
     } on ApiException catch (e) {

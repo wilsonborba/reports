@@ -2,6 +2,18 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.6.1] - 2026-12-26
+
+### Bug fixes
+
+- *(mobile)* Add canonical viewport meta tag
+- *(embed)* Persist guest showcase cache and harden project lookup
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.6.0 into development
+- *(gitflow)* Back-merge v3.6.0 into feature/main
+
 ## [3.6.0] - 2026-12-26
 
 ### Features
