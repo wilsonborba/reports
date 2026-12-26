@@ -15,12 +15,12 @@ use tower::ServiceExt;
 
 use reports::core::config::Settings;
 use reports::dal::domain_api::{
-    DomainAggregateInputs, DomainLanguageBytes, DomainProjectLanguageSnapshot, DomainSource,
-    HttpDomain, StaticDomain,
+    DomainAggregateInputs, DomainCatalogSnapshotRow, DomainDailyCommitRow, DomainLanguageBytes,
+    DomainProjectLanguageSnapshot, DomainSource, HttpDomain, StaticDomain,
 };
 use reports::dal::wilson_api::{
-    HttpWilson, StaticWilson, WilsonAggregateInputs, WilsonCertification, WilsonSkillGroup,
-    WilsonSource,
+    HttpWilson, StaticWilson, WilsonAggregateInputs, WilsonCertification, WilsonExperience,
+    WilsonSkillGroup, WilsonSource,
 };
 use reports::dal::{CacheStore, DocumentStore, LockState, Stores};
 use reports::domain::aggregate_sync::{
@@ -91,6 +91,58 @@ async fn setup_real_aggregate_catalog_for(app: &Router, state: &AppState, projec
     reports::dal::templates::ensure_aggregate_visual_templates(&state.stores.db)
         .await
         .unwrap();
+    if reports::dal::templates::get_version(&state.stores.db, "annotations-chart-line", 2)
+        .await
+        .unwrap()
+        .is_none()
+    {
+        let mut title = std::collections::HashMap::new();
+        title.insert("en".to_string(), "Line with Annotations".to_string());
+        let tpl = reports::dal::templates::VisualTemplateVersion {
+            template_id: "annotations-chart-line".into(),
+            version: 2,
+            kind: "chart".into(),
+            status: "draft".into(),
+            visual: "line".into(),
+            title,
+            slots: vec![
+                reports::dal::templates::TemplateSlot {
+                    slot_name: "category".into(),
+                    role: "dimension".into(),
+                    is_required: true,
+                    min_count: 1,
+                    max_count: 1,
+                    accepted_types: vec![
+                        "string".into(),
+                        "integer".into(),
+                        "float".into(),
+                        "date".into(),
+                        "datetime".into(),
+                    ],
+                },
+                reports::dal::templates::TemplateSlot {
+                    slot_name: "value".into(),
+                    role: "measure".into(),
+                    is_required: true,
+                    min_count: 1,
+                    max_count: 1,
+                    accepted_types: vec!["integer".into(), "float".into(), "percent".into()],
+                },
+            ],
+            options: vec![],
+            published_at: None,
+        };
+        reports::dal::templates::save_draft(&state.stores.db, &tpl)
+            .await
+            .unwrap();
+        assert!(reports::dal::templates::publish(
+            &state.stores.db,
+            "annotations-chart-line",
+            2
+        )
+        .await
+        .unwrap());
+    }
 
     let schema = &bundle["schema"];
     let (s, b) = call(
@@ -220,6 +272,30 @@ fn sample_domain_inputs(repo_a_rust: i64, repo_a_py: i64) -> DomainAggregateInpu
             },
         ],
         project_count: 3,
+        catalog_snapshot_rows: vec![
+            DomainCatalogSnapshotRow {
+                key: "projects".into(),
+                value: 3,
+                availability: "available".into(),
+            },
+            DomainCatalogSnapshotRow {
+                key: "categories".into(),
+                value: 2,
+                availability: "available".into(),
+            },
+        ],
+        homepage_commits_daily: vec![
+            DomainDailyCommitRow {
+                key: "2026-12-01".into(),
+                value: 4,
+                availability: "available".into(),
+            },
+            DomainDailyCommitRow {
+                key: "2026-12-02".into(),
+                value: 7,
+                availability: "available".into(),
+            },
+        ],
         source_observed_at: Some("2026-12-02T09:15:00+00:00".into()),
     }
 }
@@ -249,6 +325,20 @@ fn sample_wilson_inputs() -> WilsonAggregateInputs {
                 issuer: Some("HiddenVendor".into()),
                 group_key: Some("hidden".into()),
                 is_visible: false,
+            },
+        ],
+        experiences: vec![
+            WilsonExperience {
+                role: Some("Senior Engineer".into()),
+                company: Some("Asodya".into()),
+                start_date: Some("2024-01-01".into()),
+                end_date: Some("2024-12-01".into()),
+            },
+            WilsonExperience {
+                role: Some("Senior Engineer".into()),
+                company: Some("Previous".into()),
+                start_date: Some("2025-01-01".into()),
+                end_date: Some("2025-06-01".into()),
             },
         ],
     }
@@ -327,6 +417,32 @@ async fn http_readers_paginate_over_100_projects_and_decode_wilson() {
             }),
         )
         .route(
+            "/landing/catalog-snapshot",
+            get(|| async {
+                Json(json!({
+                    "data": {
+                        "rows": [
+                            {"metric": "homepage_catalog_snapshot", "key": "Repository stars", "value": 105, "availability": "available"},
+                            {"metric": "homepage_catalog_snapshot", "key": "Open issues", "value": 1, "availability": "available"}
+                        ]
+                    }
+                }))
+            }),
+        )
+        .route(
+            "/landing/commits-over-time",
+            get(|| async {
+                Json(json!({
+                    "data": {
+                        "daily_commits": [
+                            {"key": "2026-12-01", "value": 12, "availability": "available"},
+                            {"key": "2026-12-02", "value": 8, "availability": "available"}
+                        ]
+                    }
+                }))
+            }),
+        )
+        .route(
             "/projects",
             get(|Query(q): Query<PageQuery>| async move {
                 let page = q.page.unwrap_or(1);
@@ -368,6 +484,16 @@ async fn http_readers_paginate_over_100_projects_and_decode_wilson() {
                     ]
                 }))
             }),
+        )
+        .route(
+            "/experiences",
+            get(|| async {
+                Json(json!({
+                    "data": [
+                        {"role": "Staff Engineer", "company": "Asodya", "startDate": "2024-01-01", "endDate": "2024-10-01"}
+                    ]
+                }))
+            }),
         );
 
     let d_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -389,10 +515,13 @@ async fn http_readers_paginate_over_100_projects_and_decode_wilson() {
     assert_eq!(d_in.project_count, 105);
     assert_eq!(d_in.project_languages.len(), 105);
     assert_eq!(d_in.project_languages.last().unwrap().status, "empty");
+    assert_eq!(d_in.catalog_snapshot_rows.len(), 2);
+    assert_eq!(d_in.homepage_commits_daily.len(), 2);
 
     let w_in = wilson.aggregate_inputs().await.unwrap();
     assert_eq!(w_in.skill_groups.len(), 1);
     assert_eq!(w_in.certifications.len(), 2);
+    assert_eq!(w_in.experiences.len(), 1);
 }
 
 #[tokio::test]
@@ -625,7 +754,40 @@ async fn sync_publishes_all_eight_cards_idempotently_updates_and_preserves_last_
     .await;
     assert_eq!(s, StatusCode::OK, "{showcase}");
     assert_eq!(showcase["data_tier"], json!("real"));
-    assert_eq!(showcase["cards"].as_array().unwrap().len(), 8);
+    assert_eq!(showcase["cards"].as_array().unwrap().len(), 11);
+
+    let (s, commits_card) = get_json(
+        &app,
+        &format!("/projects/{PROJECT}/showcase/{REPORT_ID}/cards/homepage-commit-activity"),
+        &[],
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{commits_card}");
+    assert_eq!(commits_card["rows"].as_array().unwrap().len(), 2);
+
+    let (s, snapshot_card) = get_json(
+        &app,
+        &format!("/projects/{PROJECT}/showcase/{REPORT_ID}/cards/catalog-snapshot"),
+        &[],
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{snapshot_card}");
+    assert_eq!(snapshot_card["rows"].as_array().unwrap().len(), 2);
+
+    let (s, roles_card) = get_json(
+        &app,
+        &format!("/projects/{PROJECT}/showcase/{REPORT_ID}/cards/role-durations"),
+        &[],
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{roles_card}");
+    let role_row = roles_card["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == "Senior Engineer · Asodya")
+        .unwrap();
+    assert_eq!(role_row["count"], json!(12.0));
 
     let (s, skills_card) = get_json(
         &app,
@@ -1058,6 +1220,7 @@ async fn metric_identity_coverage_and_redacted_error_truth() {
             items: vec!["Straße".into(), "STRASSE".into()],
         }],
         certifications: vec![],
+        experiences: vec![],
     };
     let (rows, _) = build_aggregate_snapshot_rows(&dom, &wil).unwrap();
     let skill_rows: Vec<_> = rows
@@ -1499,4 +1662,181 @@ async fn server_shutdown_signal_cancels_active_http_and_scheduler_sync() {
             .len(),
         0
     );
+}
+
+#[tokio::test]
+async fn dataset_service_serves_last_good_on_transient_store_failure_and_clears_on_definition_change()
+{
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct ToggleFailDocuments {
+        inner: Arc<reports::dal::MemoryDocuments>,
+        fail_load: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl DocumentStore for ToggleFailDocuments {
+        async fn insert_records(
+            &self,
+            records: &[reports::dal::RecordDoc],
+        ) -> Result<reports::dal::InsertOutcome, reports::core::error::ReportError> {
+            self.inner.insert_records(records).await
+        }
+        async fn load_records(
+            &self,
+            project: &str,
+            schema_name: &str,
+            max: usize,
+        ) -> Result<Vec<reports::dal::RecordDoc>, reports::core::error::ReportError> {
+            if self.fail_load.load(Ordering::SeqCst) {
+                return Err(reports::core::error::ReportError::Unavailable(
+                    "transient document store outage".into(),
+                ));
+            }
+            self.inner.load_records(project, schema_name, max).await
+        }
+        async fn put_snapshot(&self, snapshot: &Value) -> Result<(), reports::core::error::ReportError> {
+            self.inner.put_snapshot(snapshot).await
+        }
+        async fn get_snapshot(
+            &self,
+            id: &str,
+        ) -> Result<Option<Value>, reports::core::error::ReportError> {
+            self.inner.get_snapshot(id).await
+        }
+        async fn put_render_job(&self, job: &Value) -> Result<(), reports::core::error::ReportError> {
+            self.inner.put_render_job(job).await
+        }
+        async fn active_owned_render_expiries(
+            &self,
+            owner: &str,
+            now: i64,
+            limit: usize,
+        ) -> Result<Vec<i64>, reports::core::error::ReportError> {
+            self.inner.active_owned_render_expiries(owner, now, limit).await
+        }
+        async fn get_render_job(
+            &self,
+            job_id: &str,
+        ) -> Result<Option<Value>, reports::core::error::ReportError> {
+            self.inner.get_render_job(job_id).await
+        }
+        async fn delete_render_job(
+            &self,
+            job_id: &str,
+        ) -> Result<bool, reports::core::error::ReportError> {
+            self.inner.delete_render_job(job_id).await
+        }
+        async fn delete_owned_render_job(
+            &self,
+            job_id: &str,
+            owner: &str,
+        ) -> Result<bool, reports::core::error::ReportError> {
+            self.inner.delete_owned_render_job(job_id, owner).await
+        }
+        async fn cleanup_expired_render_jobs(
+            &self,
+            now_secs: i64,
+        ) -> Result<usize, reports::core::error::ReportError> {
+            self.inner.cleanup_expired_render_jobs(now_secs).await
+        }
+        async fn list_snapshots(
+            &self,
+            project: &str,
+            report: &str,
+            dataset: &str,
+            max: usize,
+        ) -> Result<Vec<Value>, reports::core::error::ReportError> {
+            self.inner
+                .list_snapshots(project, report, dataset, max)
+                .await
+        }
+        async fn delete_fixture_records(
+            &self,
+            fixture: &str,
+        ) -> Result<usize, reports::core::error::ReportError> {
+            self.inner.delete_fixture_records(fixture).await
+        }
+        async fn check_ready(&self) -> Result<(), reports::core::error::ReportError> {
+            self.inner.check_ready().await
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        dir.path().join("last_good.db").display()
+    );
+    let db = Arc::new(reports::dal::Db::connect(&url).unwrap());
+    db.create_sqlite_test_schema().await.unwrap();
+    let docs = Arc::new(ToggleFailDocuments {
+        inner: Arc::new(reports::dal::MemoryDocuments::default()),
+        fail_load: AtomicBool::new(false),
+    });
+    let cache = Arc::new(reports::dal::MemoryCache::default());
+    let domain = Arc::new(StaticDomain::default());
+    let wilson = Arc::new(StaticWilson::default());
+    *domain.aggregates.lock().unwrap() = Some(sample_domain_inputs(600, 400));
+    *wilson.inputs.lock().unwrap() = Some(sample_wilson_inputs());
+    let stores = Stores {
+        db,
+        docs: docs.clone(),
+        cache,
+        domain,
+    };
+    let settings = Settings {
+        environment: "test".into(),
+        service_api_key: SERVICE_KEY.into(),
+        aggregate_sync_enabled: true,
+        aggregate_sync_project: PROJECT.into(),
+        ..Settings::default()
+    };
+    let state = AppState::new_with_wilson(stores, &settings, wilson);
+    let app = router(state.clone());
+    setup_real_aggregate_catalog(&app, &state).await;
+
+    let sync_res = state.aggregate_sync.sync_project(PROJECT).await.unwrap();
+    assert!(matches!(sync_res, AggregateSyncResult::Published { .. }));
+
+    // Cold read populates result cache and last_good fallback.
+    let (s, card1) = get_json(
+        &app,
+        &format!("/projects/{PROJECT}/showcase/{REPORT_ID}/cards/skill-frequency"),
+        &[],
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{card1}");
+    assert!(!card1["rows"].as_array().unwrap().is_empty());
+
+    // Invalidate primary result cache via records_changed while document store is failing.
+    docs.fail_load.store(true, Ordering::SeqCst);
+    state
+        .datasets
+        .records_changed(PROJECT, AGGREGATE_SCHEMA)
+        .await;
+    let (s, card2) = get_json(
+        &app,
+        &format!("/projects/{PROJECT}/showcase/{REPORT_ID}/cards/skill-frequency"),
+        &[],
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{card2}");
+    assert_eq!(card2["rows"], card1["rows"]);
+
+    // definition_changed clears last_good too, so subsequent failing load surfaces error instead of stale shape.
+    state
+        .datasets
+        .definition_changed(PROJECT, REPORT_ID, "skill-frequency")
+        .await;
+    state
+        .datasets
+        .records_changed(PROJECT, AGGREGATE_SCHEMA)
+        .await;
+    let (s, _err_card) = get_json(
+        &app,
+        &format!("/projects/{PROJECT}/showcase/{REPORT_ID}/cards/skill-frequency"),
+        &[],
+    )
+    .await;
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
 }

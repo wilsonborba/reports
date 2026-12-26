@@ -590,9 +590,113 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
     reports::dal::templates::ensure_aggregate_visual_templates(&t.state.stores.db)
         .await
         .unwrap();
+    if reports::dal::templates::get_version(&t.state.stores.db, "annotations-chart-line", 2)
+        .await
+        .unwrap()
+        .is_none()
+    {
+        let mut title = std::collections::HashMap::new();
+        title.insert("en".to_string(), "Line with Annotations".to_string());
+        let tpl = reports::dal::templates::VisualTemplateVersion {
+            template_id: "annotations-chart-line".into(),
+            version: 2,
+            kind: "chart".into(),
+            status: "draft".into(),
+            visual: "line".into(),
+            title,
+            slots: vec![
+                reports::dal::templates::TemplateSlot {
+                    slot_name: "category".into(),
+                    role: "dimension".into(),
+                    is_required: true,
+                    min_count: 1,
+                    max_count: 1,
+                    accepted_types: vec![
+                        "string".into(),
+                        "integer".into(),
+                        "float".into(),
+                        "date".into(),
+                        "datetime".into(),
+                    ],
+                },
+                reports::dal::templates::TemplateSlot {
+                    slot_name: "value".into(),
+                    role: "measure".into(),
+                    is_required: true,
+                    min_count: 1,
+                    max_count: 1,
+                    accepted_types: vec!["integer".into(), "float".into(), "percent".into()],
+                },
+            ],
+            options: vec![],
+            published_at: None,
+        };
+        reports::dal::templates::save_draft(&t.state.stores.db, &tpl)
+            .await
+            .unwrap();
+        assert!(reports::dal::templates::publish(
+            &t.state.stores.db,
+            "annotations-chart-line",
+            2
+        )
+        .await
+        .unwrap());
+    }
     reports::dal::templates::ensure_aggregate_visual_templates(&t.state.stores.db)
         .await
         .unwrap();
+    if reports::dal::templates::get_version(&t.state.stores.db, "annotations-chart-line", 2)
+        .await
+        .unwrap()
+        .is_none()
+    {
+        let mut title = std::collections::HashMap::new();
+        title.insert("en".to_string(), "Line with Annotations".to_string());
+        let tpl = reports::dal::templates::VisualTemplateVersion {
+            template_id: "annotations-chart-line".into(),
+            version: 2,
+            kind: "chart".into(),
+            status: "draft".into(),
+            visual: "line".into(),
+            title,
+            slots: vec![
+                reports::dal::templates::TemplateSlot {
+                    slot_name: "category".into(),
+                    role: "dimension".into(),
+                    is_required: true,
+                    min_count: 1,
+                    max_count: 1,
+                    accepted_types: vec![
+                        "string".into(),
+                        "integer".into(),
+                        "float".into(),
+                        "date".into(),
+                        "datetime".into(),
+                    ],
+                },
+                reports::dal::templates::TemplateSlot {
+                    slot_name: "value".into(),
+                    role: "measure".into(),
+                    is_required: true,
+                    min_count: 1,
+                    max_count: 1,
+                    accepted_types: vec!["integer".into(), "float".into(), "percent".into()],
+                },
+            ],
+            options: vec![],
+            published_at: None,
+        };
+        reports::dal::templates::save_draft(&t.state.stores.db, &tpl)
+            .await
+            .unwrap();
+        assert!(reports::dal::templates::publish(
+            &t.state.stores.db,
+            "annotations-chart-line",
+            2
+        )
+        .await
+        .unwrap());
+    }
     let (status, templates) = t.get(&format!("/projects/{PROJECT}/templates"), &[]).await;
     assert_eq!(status, StatusCode::OK, "{templates}");
     for id in ["horizontal_bar", "stacked_bar", "donut"] {
@@ -646,7 +750,7 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
     assert_eq!(status, StatusCode::OK, "{body}");
 
     let datasets = bundle["datasets"].as_array().unwrap();
-    assert_eq!(datasets.len(), 8);
+    assert_eq!(datasets.len(), 11);
     for ds in datasets {
         let id = ds["id"].as_str().unwrap();
         let (status, body) = t
@@ -739,25 +843,52 @@ async fn real_consumer_aggregate_catalog_definitions_and_wilson_metrics_work_end
         row(
             "snap-1",
             1000,
+            "homepage_commits_daily",
+            "",
+            "2026-12-01",
+            7,
+            None,
+        ),
+        row(
+            "snap-1",
+            1000,
+            "homepage_catalog_snapshot",
+            "",
+            "projects",
+            4,
+            None,
+        ),
+        row(
+            "snap-1",
+            1000,
             "certification_type_counts",
             "",
             "professional",
             3,
             None,
         ),
+        row(
+            "snap-1",
+            1000,
+            "role_durations",
+            "",
+            "Engineer",
+            12,
+            None,
+        ),
     ];
     let first = ingest_snapshot(&t, "snap-1", 1000, payloads.clone()).await;
-    assert_eq!(first["created"], 9);
+    assert_eq!(first["created"], 12);
     let retry = ingest_snapshot(&t, "snap-1", 1000, payloads).await;
     assert_eq!(retry["created"], 0);
-    assert_eq!(retry["duplicates"], 9);
+    assert_eq!(retry["duplicates"], 12);
 
-    // Verify public catalog report lists all 8 cards and Wilson/Domain measures render cleanly.
+    // Verify public catalog report lists all 11 cards and Wilson/Domain measures render cleanly.
     let (status, showcase) = t
         .get(&format!("/projects/{PROJECT}/showcase/{report_id}"), &[])
         .await;
     assert_eq!(status, StatusCode::OK, "{showcase}");
-    assert_eq!(showcase["cards"].as_array().unwrap().len(), 8);
+    assert_eq!(showcase["cards"].as_array().unwrap().len(), 11);
     let expected_order = bundle["datasets"]
         .as_array()
         .unwrap()
