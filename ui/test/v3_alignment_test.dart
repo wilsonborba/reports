@@ -111,6 +111,16 @@ void main() {
       expect(manifest, isNot(contains('\u2014')));
       expect(manifest, isNot(contains('\u2013')));
     });
+
+    test('web/index.html defines canonical mobile viewport meta tag', () {
+      final html = File('web/index.html').readAsStringSync();
+      expect(
+        html,
+        contains(
+          '<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">',
+        ),
+      );
+    });
   });
 
   group('Asymmetric 0px accent stripe cards and no-stretch grids', () {
