@@ -2,6 +2,17 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.6.2] - 2026-12-26
+
+### Bug fixes
+
+- *(sync)* Emit all 11 technical-aggregate metrics and add last_good cache fallback
+
+### Maintenance
+
+- *(gitflow)* Back-merge v3.6.1 into development
+- *(gitflow)* Back-merge v3.6.1 into feature/main
+
 ## [3.6.1] - 2026-12-26
 
 ### Bug fixes
@@ -13,6 +24,7 @@ All notable changes to this project are listed here. The list comes from the com
 
 - *(gitflow)* Back-merge v3.6.0 into development
 - *(gitflow)* Back-merge v3.6.0 into feature/main
+- *(gitflow)* Promote Reports v3.6.1 to development
 
 ## [3.6.0] - 2026-12-26
 
