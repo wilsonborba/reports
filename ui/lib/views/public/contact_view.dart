@@ -1,5 +1,7 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
+import '../../core/config.dart';
 import '../../l10n/strings.dart';
 import '../../models/catalog.dart';
 import '../../models/site.dart';
@@ -12,8 +14,9 @@ import '../../widgets/public/public_layout.dart';
 import '../../widgets/public/public_motion.dart';
 import '../../widgets/public/public_page.dart';
 
-/// Contact page (/v1/home/contact): the Asodya community groups, and the website and
-/// repository of every project (GET /catalog). A missing value hides its row.
+/// Contact page (/v1/home/contact): directs support inquiries to `https://supports.asodya.com`
+/// (zero public email card per `ASB.FINAL`), shows Asodya community groups, and lists the
+/// website and repository of every project from the catalog API.
 class ContactView extends StatelessWidget {
   const ContactView({super.key});
 
@@ -33,14 +36,24 @@ class ContactView extends StatelessWidget {
             title: context.tr('pub_contact_title'),
             lead: context.tr('pub_contact_lead'),
             actions: [
-              for (final (i, s) in site.social.indexed)
+              track(
+                'public.contact.community',
+                PublicButton(
+                  key: const Key('contact_open_support'),
+                  label: context.tr('open_support'),
+                  kind: ButtonKind.primary,
+                  icon: AsodyaIcons.externalLink,
+                  onPressed: () => openPublicLink(ReportsConfig.supportAppUrl),
+                ),
+              ),
+              for (final s in site.social)
                 track(
                   'public.contact.community',
                   PublicButton(
                     key: Key('contact_group_${s.network}'),
                     label: socialName(s.network),
-                    kind: i == 0 ? ButtonKind.primary : ButtonKind.tertiary,
-                    icon: Icons.forum_outlined,
+                    kind: ButtonKind.tertiary,
+                    icon: AsodyaIcons.chat,
                     onPressed: () => openPublicLink(s.url),
                   ),
                 ),
@@ -50,7 +63,7 @@ class ContactView extends StatelessWidget {
             topBorder: true,
             child: site.isEmpty
                 ? StateMessage(
-                    icon: Icons.contact_mail_outlined,
+                    visualState: AsodyaVisualState.emptyTickets,
                     title: context.tr('pub_contact_none'),
                   )
                 : SplitBlock(
@@ -111,12 +124,12 @@ class ContactView extends StatelessWidget {
                 ),
                 if (data.projectsFailed)
                   StateMessage(
-                    icon: Icons.cloud_off_rounded,
+                    visualState: AsodyaVisualState.offline,
                     title: context.tr('error_loading'),
                   )
                 else if (data.projects.isEmpty)
                   StateMessage(
-                    icon: Icons.folder_off_outlined,
+                    visualState: AsodyaVisualState.emptyProjects,
                     title: context.tr('no_projects'),
                   )
                 else
@@ -138,7 +151,7 @@ class ContactView extends StatelessWidget {
   }
 }
 
-/// Company details: address, phone, email, website, contact page and social links.
+/// Company details: Support portal, website, and community groups (zero public email per ASB.FINAL).
 class _CompanyCard extends StatelessWidget {
   final SiteInfo site;
 
@@ -147,7 +160,7 @@ class _CompanyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    Widget row(String key, IconData icon, String label, Widget value) =>
+    Widget row(String key, AsodyaIconData icon, String label, Widget value) =>
         Container(
           key: Key('contact_row_$key'),
           padding: const EdgeInsets.symmetric(vertical: 16),
@@ -157,7 +170,7 @@ class _CompanyCard extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 20, color: p.textPrimary),
+              AsodyaIcon(icon, size: 19, color: p.textPrimary),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -178,71 +191,35 @@ class _CompanyCard extends StatelessWidget {
     Widget link(String text, String url) => ArrowLink(
       label: text,
       onTap: () => openPublicLink(url),
-      icon: Icons.open_in_new_rounded,
+      icon: AsodyaIcons.externalLink,
     );
     return Container(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
       decoration: BoxDecoration(
         color: p.surface,
-        borderRadius: BorderRadius.circular(ReportPalette.surfaceRadius),
+        borderRadius: AsodyaRadius.cardBorder,
+        border: Border.all(color: p.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (site.address != null)
-            row(
-              'address',
-              Icons.location_on_outlined,
-              context.tr('pub_contact_address'),
-              Text(
-                site.address!,
-                style: TextStyle(
-                  fontSize: 15,
-                  color: p.textPrimary,
-                  height: 1.5,
-                ),
-              ),
-            ),
-          if (site.phone != null)
-            row(
-              'phone',
-              Icons.call_outlined,
-              context.tr('pub_contact_phone'),
-              ArrowLink(
-                label: site.phone!,
-                onTap: () => openPublicLink(ContactView.telLink(site.phone!)),
-                icon: Icons.call_made_rounded,
-              ),
-            ),
-          if (site.email != null)
-            row(
-              'email',
-              Icons.mail_outline_rounded,
-              context.tr('pub_contact_email'),
-              ArrowLink(
-                label: site.email!,
-                onTap: () => openPublicLink('mailto:${site.email}'),
-                icon: Icons.call_made_rounded,
-              ),
-            ),
+          row(
+            'support',
+            AsodyaIcons.support,
+            context.tr('pub_footer_support'),
+            link('supports.asodya.com', ReportsConfig.supportAppUrl),
+          ),
           if (site.websiteUrl != null)
             row(
               'website',
-              Icons.language_rounded,
+              AsodyaIcons.globe,
               context.tr('website'),
               link(ProjectTile.domainOf(site.websiteUrl!), site.websiteUrl!),
-            ),
-          if (site.contactUrl != null)
-            row(
-              'page',
-              Icons.contact_page_outlined,
-              context.tr('pub_footer_contact_page'),
-              link(ProjectTile.domainOf(site.contactUrl!), site.contactUrl!),
             ),
           if (site.social.isNotEmpty)
             row(
               'social',
-              Icons.public_rounded,
+              AsodyaIcons.peopleGroup,
               context.tr('pub_contact_social'),
               Wrap(
                 spacing: 16,
@@ -277,14 +254,14 @@ class _ProjectContactRow extends StatelessWidget {
         : ArrowLink(
             label: ProjectTile.domainOf(pr.websiteUrl!),
             onTap: () => openPublicLink(pr.websiteUrl!),
-            icon: Icons.open_in_new_rounded,
+            icon: AsodyaIcons.externalLink,
           );
     final contact = <Widget>[
       if (pr.repositoryUrl != null && pr.repositoryUrl != pr.websiteUrl)
         ArrowLink(
           label: ProjectTile.domainOf(pr.repositoryUrl!),
           onTap: () => openPublicLink(pr.repositoryUrl!),
-          icon: Icons.code_rounded,
+          icon: AsodyaIcons.code,
         ),
     ];
     final name = Row(

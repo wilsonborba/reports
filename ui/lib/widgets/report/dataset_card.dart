@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import '../../l10n/strings.dart';
@@ -139,7 +140,7 @@ class _DatasetCardState extends State<DatasetCard> {
       PopupMenuButton<String>(
         key: const Key('card_menu'),
         tooltip: context.tr('card_menu'),
-        icon: Icon(Icons.more_vert_rounded, size: 18, color: p.textMuted),
+        icon: AsodyaIcon(AsodyaIcons.more, size: 17, color: p.textMuted),
         onSelected: (v) {
           trackInput(context, 'dataset.menu.open', v);
           switch (v) {
@@ -161,7 +162,7 @@ class _DatasetCardState extends State<DatasetCard> {
             key: const Key('card_menu_info'),
             child: track(
               'dataset.menu.info',
-              _menuRow(context, Icons.info_outline_rounded, context.tr('info')),
+              _menuRow(context, AsodyaIcons.info, context.tr('info')),
             ),
           ),
           if (widget.onToggleTable != null && !c.minimized)
@@ -172,9 +173,7 @@ class _DatasetCardState extends State<DatasetCard> {
                 'dataset.menu.table',
                 _menuRow(
                   context,
-                  widget.tableView
-                      ? Icons.bar_chart_rounded
-                      : Icons.table_rows_outlined,
+                  widget.tableView ? AsodyaIcons.chartBar : AsodyaIcons.table,
                   context.tr(widget.tableView ? 'show_chart' : 'show_table'),
                 ),
               ),
@@ -185,7 +184,7 @@ class _DatasetCardState extends State<DatasetCard> {
               key: const Key('card_menu_share'),
               child: track(
                 'dataset.menu.share',
-                _menuRow(context, Icons.share_outlined, context.tr('share')),
+                _menuRow(context, AsodyaIcons.share, context.tr('share')),
               ),
             ),
           if (c.onToggleMinimize != null)
@@ -196,9 +195,7 @@ class _DatasetCardState extends State<DatasetCard> {
                 'dataset.menu.minimize',
                 _menuRow(
                   context,
-                  c.minimized
-                      ? Icons.unfold_more_rounded
-                      : Icons.unfold_less_rounded,
+                  c.minimized ? AsodyaIcons.maximize : AsodyaIcons.minimize,
                   context.tr(c.minimized ? 'restore' : 'minimize'),
                 ),
               ),
@@ -209,7 +206,7 @@ class _DatasetCardState extends State<DatasetCard> {
               key: const Key('card_menu_move'),
               child: track(
                 'dataset.menu.move',
-                _menuRow(context, Icons.open_with_rounded, context.tr('move')),
+                _menuRow(context, AsodyaIcons.kanban, context.tr('move')),
               ),
             ),
         ],
@@ -217,9 +214,9 @@ class _DatasetCardState extends State<DatasetCard> {
     );
   }
 
-  Widget _menuRow(BuildContext context, IconData icon, String text) => Row(
+  Widget _menuRow(BuildContext context, AsodyaIconData icon, String text) => Row(
     children: [
-      Icon(icon, size: 18, color: context.palette.textMuted),
+      AsodyaIcon(icon, size: 16, color: context.palette.textMuted),
       const SizedBox(width: 10),
       Text(text),
     ],
@@ -239,12 +236,11 @@ class _DatasetCardState extends State<DatasetCard> {
       onExit: (_) => setState(() => _hover = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        // Flat surface (Carbon): the surface color separates the card; an outline on hover only.
         decoration: BoxDecoration(
           color: p.surface,
-          borderRadius: BorderRadius.circular(ReportPalette.surfaceRadius),
+          borderRadius: AsodyaRadius.cardBorder,
           border: Border.all(
-            color: _hover ? p.textMuted.withValues(alpha: 0.6) : p.surface,
+            color: _hover ? p.textMuted.withValues(alpha: 0.65) : p.border,
           ),
         ),
         clipBehavior: Clip.antiAlias,

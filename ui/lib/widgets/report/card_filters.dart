@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import '../../l10n/strings.dart';
@@ -66,7 +67,7 @@ class CardFilterBar extends StatelessWidget {
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: p.surfaceAlt.withValues(alpha: 0.45),
-        borderRadius: BorderRadius.circular(ReportPalette.surfaceRadius),
+        borderRadius: AsodyaRadius.cardBorder,
       ),
       child: Wrap(
         spacing: 16,
@@ -80,7 +81,11 @@ class CardFilterBar extends StatelessWidget {
               TextButton.icon(
                 key: const Key('card_filters_reset'),
                 onPressed: () => onChanged(const {}),
-                icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                icon: AsodyaIcon(
+                  AsodyaIcons.refresh,
+                  size: 15,
+                  color: p.textPrimary,
+                ),
                 label: Text(context.tr('reset_filters')),
               ),
             ),
@@ -211,7 +216,11 @@ class _CategoryPicker extends StatelessWidget {
           OutlinedButton.icon(
             key: Key('filter_${filter.field}_open'),
             onPressed: () => _open(context),
-            icon: const Icon(Icons.arrow_drop_down_rounded, size: 18),
+            icon: AsodyaIcon(
+              AsodyaIcons.chevronDown,
+              size: 16,
+              color: context.palette.textPrimary,
+            ),
             label: Text(
               n == 0
                   ? context.tr('all')
@@ -257,7 +266,14 @@ class _CategoryDialogState extends State<_CategoryDialog> {
               TextField(
                 key: const Key('filter_search'),
                 decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                  prefixIcon: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: AsodyaIcon(
+                      AsodyaIcons.search,
+                      size: 16,
+                      color: context.palette.textMuted,
+                    ),
+                  ),
                   hintText: context.tr('search'),
                   isDense: true,
                 ),

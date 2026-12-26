@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -10,6 +11,7 @@ import '../widgets/catalog/catalog_widgets.dart';
 import '../widgets/charts/format.dart';
 import '../widgets/landing/project_carousel.dart';
 import '../widgets/landing/project_tile.dart';
+import '../widgets/public/public_page.dart';
 
 enum LandingViewMode { carousel, list }
 
@@ -36,9 +38,8 @@ class LandingViewModeStore {
   }
 }
 
-/// Landing page (/v1/menu), without the sidebar: a lead area with the totals of all
-/// projects, then one tile per project in a carousel or a list. The catalog is public;
-/// opening a project/report still goes through the SSO-protected routes below it.
+/// Landing page (/v1/menu), without the sidebar: Overview sub-nav strip, a lead area
+/// with totals of all projects, and one tile per project in a carousel or bounded list.
 class LandingView extends StatefulWidget {
   const LandingView({super.key});
 
@@ -63,7 +64,6 @@ class _LandingViewState extends State<LandingView> {
     if (lang == _key) return;
     _key = lang;
     final service = CatalogService.instance;
-    // The catalog landing page is public. Report data and project pages remain protected.
     _future =
         Future.wait<Object?>([
           service.projects(lang: lang),
@@ -83,13 +83,13 @@ class _LandingViewState extends State<LandingView> {
   Widget build(BuildContext context) {
     _load(context.langCode);
     final p = context.palette;
-    final phone = MediaQuery.sizeOf(context).width < 600;
+    final phone = MediaQuery.sizeOf(context).width < AsodyaSpacing.tabletMinWidth;
     return FutureBuilder<(Paged<ProjectSummary>, GlobalStats)>(
       future: _future,
       builder: (context, snap) {
         if (snap.hasError) {
           return StateMessage(
-            icon: Icons.cloud_off_rounded,
+            visualState: AsodyaVisualState.offline,
             title: context.tr('error_loading'),
             onRetry: () => setState(() => _key = null),
           );
@@ -106,80 +106,91 @@ class _LandingViewState extends State<LandingView> {
           onOpen: () => context.go(AppRoutes.project(pr.slug)),
         );
         return SingleChildScrollView(
-          padding: EdgeInsets.symmetric(
-            horizontal: phone ? 16 : 40,
-            vertical: phone ? 24 : 40,
-          ),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1440),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    context.tr('landing_title'),
-                    style: TextStyle(
-                      fontSize: phone ? 30 : 42,
-                      fontWeight: FontWeight.w300,
-                      color: p.textPrimary,
-                      height: 1.15,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const PublicSubNav(),
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: phone ? 16 : 40,
+                  vertical: phone ? 24 : 40,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: AsodyaSpacing.contentMaxWidth,
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 720),
-                    child: Text(
-                      context.tr('landing_text'),
-                      style: TextStyle(
-                        fontSize: 16,
-                        color: p.textMuted,
-                        height: 1.5,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 28),
-                  _StatsStrip(stats: stats, projects: projects.length),
-                  SizedBox(height: phone ? 32 : 48),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          context.tr('hub_title'),
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w400,
-                            color: p.textPrimary,
-                          ),
-                        ),
-                      ),
-                      _ModeSwitch(mode: _mode, onChanged: _setMode),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  if (projects.isEmpty)
-                    StateMessage(
-                      icon: Icons.folder_off_outlined,
-                      title: context.tr('no_projects'),
-                    )
-                  else if (_mode == LandingViewMode.carousel)
-                    ProjectCarousel(
-                      count: projects.length,
-                      itemBuilder: (context, i, h) => tile(projects[i], h),
-                    )
-                  else
-                    Column(
-                      key: const Key('landing_list'),
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        for (var i = 0; i < projects.length; i++) ...[
-                          if (i > 0) const SizedBox(height: 16),
-                          tile(projects[i], null),
-                        ],
+                        Text(
+                          context.tr('landing_title'),
+                          style: TextStyle(
+                            fontSize: phone ? 30 : 42,
+                            fontWeight: FontWeight.w300,
+                            color: p.textPrimary,
+                            height: 1.15,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 720),
+                          child: Text(
+                            context.tr('landing_text'),
+                            style: TextStyle(
+                              fontSize: 16,
+                              color: p.textMuted,
+                              height: 1.5,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 28),
+                        _StatsStrip(stats: stats, projects: projects.length),
+                        SizedBox(height: phone ? 32 : 48),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                context.tr('hub_title'),
+                                style: TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w400,
+                                  color: p.textPrimary,
+                                ),
+                              ),
+                            ),
+                            _ModeSwitch(mode: _mode, onChanged: _setMode),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        if (projects.isEmpty)
+                          StateMessage(
+                            visualState: AsodyaVisualState.emptyProjects,
+                            title: context.tr('no_projects'),
+                          )
+                        else if (_mode == LandingViewMode.carousel)
+                          ProjectCarousel(
+                            count: projects.length,
+                            itemBuilder: (context, i, h) =>
+                                tile(projects[i], h),
+                          )
+                        else
+                          Column(
+                            key: const Key('landing_list'),
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var i = 0; i < projects.length; i++) ...[
+                                if (i > 0) const SizedBox(height: 16),
+                                tile(projects[i], null),
+                              ],
+                            ],
+                          ),
                       ],
                     ),
-                ],
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
         );
       },
@@ -187,7 +198,7 @@ class _LandingViewState extends State<LandingView> {
   }
 }
 
-/// Totals of all projects in one strip (Carbon style: big light numbers, small labels).
+/// Totals of all projects in one strip with calm Fluent card geometry.
 class _StatsStrip extends StatelessWidget {
   final GlobalStats stats;
   final int projects;
@@ -211,17 +222,21 @@ class _StatsStrip extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, c) {
         final cols = c.maxWidth >= 900 ? 5 : (c.maxWidth >= 520 ? 3 : 2);
-        final w = (c.maxWidth - (cols - 1)) / cols;
+        final w = (c.maxWidth - (cols - 1) * 10) / cols;
         return Wrap(
           key: const Key('landing_stats'),
-          spacing: 1,
-          runSpacing: 1,
+          spacing: 10,
+          runSpacing: 10,
           children: [
             for (final (key, value, label) in items)
               Container(
                 key: Key('stat_$key'),
                 width: w,
-                color: p.surface,
+                decoration: BoxDecoration(
+                  color: p.surface,
+                  borderRadius: AsodyaRadius.cardBorder,
+                  border: Border.all(color: p.border),
+                ),
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -262,7 +277,7 @@ class _ModeSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    Widget button(LandingViewMode m, IconData icon, String tip) {
+    Widget button(LandingViewMode m, AsodyaIconData icon, String tip) {
       final selected = m == mode;
       return Tooltip(
         message: tip,
@@ -270,13 +285,17 @@ class _ModeSwitch extends StatelessWidget {
           'catalog.project_mode.select',
           InkWell(
             key: Key('view_${m.name}'),
+            borderRadius: AsodyaRadius.tagBorder,
             onTap: () => onChanged(m),
             child: Container(
-              padding: const EdgeInsets.all(8),
-              color: selected ? p.surfaceAlt : Colors.transparent,
-              child: Icon(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: selected ? p.surfaceAlt : Colors.transparent,
+                borderRadius: AsodyaRadius.tagBorder,
+              ),
+              child: AsodyaIcon(
                 icon,
-                size: 18,
+                size: 17,
                 color: selected ? p.textPrimary : p.textMuted,
               ),
             ),
@@ -286,18 +305,23 @@ class _ModeSwitch extends StatelessWidget {
     }
 
     return Container(
-      decoration: BoxDecoration(border: Border.all(color: p.border)),
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: p.surface,
+        border: Border.all(color: p.border),
+        borderRadius: AsodyaRadius.controlBorder,
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           button(
             LandingViewMode.carousel,
-            Icons.view_carousel_outlined,
+            AsodyaIcons.grid,
             context.tr('carousel_view'),
           ),
           button(
             LandingViewMode.list,
-            Icons.view_agenda_outlined,
+            AsodyaIcons.list,
             context.tr('list_view'),
           ),
         ],
