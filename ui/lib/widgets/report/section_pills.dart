@@ -1,3 +1,4 @@
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -197,17 +198,15 @@ class _SectionPillsState extends State<SectionPills> {
                   'report.section.rename',
                   InkWell(
                     key: Key('section_rename_$i'),
-                    borderRadius: BorderRadius.circular(
-                      ReportPalette.controlRadius,
-                    ),
+                    borderRadius: AsodyaRadius.controlBorder,
                     onTap: () => _start(i),
                     child: Tooltip(
                       message: context.tr('rename_section'),
                       child: Padding(
                         padding: const EdgeInsets.all(2),
-                        child: Icon(
-                          Icons.edit_outlined,
-                          size: 14,
+                        child: AsodyaIcon(
+                          AsodyaIcons.edit,
+                          size: 13,
                           color: p.textMuted,
                         ),
                       ),
@@ -228,7 +227,7 @@ class _SectionPillsState extends State<SectionPills> {
       width: 260,
       padding: const EdgeInsets.only(left: 10, right: 2),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(ReportPalette.controlRadius),
+        borderRadius: AsodyaRadius.controlBorder,
         border: Border.all(
           color: _error == null ? p.accent : p.negative,
           width: 1.8,
@@ -278,7 +277,7 @@ class _SectionPillsState extends State<SectionPills> {
               visualDensity: VisualDensity.compact,
               tooltip: context.tr('save'),
               onPressed: _save,
-              icon: Icon(Icons.check_rounded, size: 18, color: p.accent),
+              icon: AsodyaIcon(AsodyaIcons.check, size: 16, color: p.accent),
             ),
           ),
           track(
@@ -288,7 +287,7 @@ class _SectionPillsState extends State<SectionPills> {
               visualDensity: VisualDensity.compact,
               tooltip: context.tr('cancel'),
               onPressed: _cancel,
-              icon: Icon(Icons.close_rounded, size: 18, color: p.textMuted),
+              icon: AsodyaIcon(AsodyaIcons.close, size: 16, color: p.textMuted),
             ),
           ),
         ],

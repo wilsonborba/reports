@@ -108,7 +108,19 @@ const Map<String, String> portugueseAdditional = {
   'arch_r_public': 'Público',
   'arch_r_session': 'Sessão',
   'arch_r_admin': 'Administrador',
-  'asodya_logo': 'Logotipo da Asodya', 
+  'asodya_logo': 'Logotipo da Asodya',
+  'reports_logo': 'Logotipo do Reports',
+  'pub_footer_privacy': 'Privacidade',
+  'pub_footer_terms': 'Termos',
+  'pub_footer_consent': 'Consentimento',
+  'pub_footer_support': 'Suporte',
+  'pub_footer_about': 'Sobre',
+  'pub_footer_legal': 'Jurídico',
+  'nav_profile': 'Perfil',
+  'nav_support': 'Suporte',
+  'account_menu': 'Menu da conta',
+  'preferences_menu': 'Preferências',
+  'open_support': 'Abrir Suporte',
 
   // Authentication.
   'auth_signing_in': 'Abrindo seus relatórios',
@@ -162,9 +174,10 @@ const Map<String, String> portugueseAdditional = {
 
   // Public navigation and catalog.
   'pub_nav_overview': 'Visão geral',
+  'pub_nav_about': 'Sobre',
   'pub_nav_projects': 'Projetos',
   'pub_nav_science': 'Ciência',
-  'pub_nav_contact': 'Fale conosco',
+  'pub_nav_contact': 'Contato',
   'pub_nav_reports': 'Reports',
   'pub_nav_label': 'Navegação do site',
   'pub_nav_open_menu': 'Abrir menu do site',
