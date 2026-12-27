@@ -658,19 +658,9 @@ class StatBand extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final tokens = AsodyaThemeExtension.of(context).colors;
-    final brandAccents = <Color>[
-      tokens.brandPurple,
-      tokens.brandGreen,
-      tokens.brandCyan,
-    ];
     final cols = CardGrid.columnsFor(
       PublicLayout.width(context),
       items.length.clamp(1, 4),
-    );
-    final radius = AsodyaRadius.forAccentEdge(
-      AsodyaAccentEdge.top,
-      baseRadius: AsodyaRadius.card,
     );
     return LayoutBuilder(
       builder: (context, c) {
@@ -679,52 +669,36 @@ class StatBand extends StatelessWidget {
           spacing: 16,
           runSpacing: 20,
           children: [
-            for (final (i, (value, label)) in items.indexed)
+            for (final (value, label) in items)
               SizedBox(
                 width: w,
                 child: Container(
                   decoration: BoxDecoration(
                     color: p.surface,
-                    borderRadius: radius,
+                    borderRadius: AsodyaRadius.cardBorder,
                     border: Border.all(color: p.border),
                   ),
-                  child: ClipRRect(
-                    borderRadius: radius,
-                    child: Stack(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 19, 16, 16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                value,
-                                style: TextStyle(
-                                  fontSize: 40,
-                                  fontWeight: FontWeight.w300,
-                                  color: p.textPrimary,
-                                  height: 1.1,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                label,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: p.textMuted,
-                                  height: 1.45,
-                                ),
-                              ),
-                            ],
+                        Text(
+                          value,
+                          style: TextStyle(
+                            fontSize: 40,
+                            fontWeight: FontWeight.w300,
+                            color: p.textPrimary,
+                            height: 1.1,
                           ),
                         ),
-                        Positioned(
-                          top: 0,
-                          left: 0,
-                          right: 0,
-                          height: AsodyaRadius.accentStripeThickness,
-                          child: ColoredBox(
-                            color: brandAccents[i % brandAccents.length],
+                        const SizedBox(height: 8),
+                        Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: p.textMuted,
+                            height: 1.45,
                           ),
                         ),
                       ],

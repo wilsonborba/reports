@@ -2,6 +2,16 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.7.0] - 2026-12-27
+
+### Refactor
+
+- Upgrade `asodya_ui` to `v0.5.0` and apply `AS3.LAWS.v1` calm cardless restraint across public cards, KPI bands, pipeline steps, project tiles, and report catalog cards.
+- Replace the merged top-bar preferences menu with separate `AsodyaLanguageSelector` (`EN`, `PT`, `TH`) and Sun/Moon `AsodyaThemeToggle` controls on desktop, and use canonical `288px` drawer controls on mobile and tablet.
+- Regenerate web favicon and PWA icons from the L1 Extruded Asodya Cube Reports mark.
+- Capture initial `Uri.base` synchronously in `main.dart` before `usePathUrlStrategy()` to preserve `/sync` auth exchange parameters.
+- Replace private LAN default hosts in `.env.example`, `engine/src/core/config.rs`, and `ui/lib/core/config.dart` with loopback `127.0.0.1` defaults.
+
 ## [3.6.2] - 2026-12-26
 
 ### Bug fixes

@@ -56,8 +56,8 @@ class TopBar extends StatelessWidget implements PreferredSizeWidget {
 
   static const double height = AsodyaSpacing.topBarHeight;
 
-  /// Breakpoint where left-anchored primary tabs show inline in the top bar.
-  static const double tabsMinWidth = 768;
+  /// Breakpoint where left-anchored primary tabs and inline preferences show in the top bar.
+  static const double tabsMinWidth = AsodyaSpacing.desktopMinWidth;
 
   static const List<PublicTab> tabs = [
     PublicTab('overview', AppRoutes.home, 'pub_nav_overview'),
@@ -127,7 +127,7 @@ class TopBar extends StatelessWidget implements PreferredSizeWidget {
     final rightControls = _RightControls(
       path: path,
       showSignInCta: isPublicPage,
-      showPreferencesButton: inDashboard || wide,
+      showInlinePreferences: wide,
     );
 
     return Container(
@@ -281,36 +281,56 @@ class _Tab extends StatelessWidget {
   }
 }
 
-/// Calm right-side top-bar controls (`R02`):
-/// - Signed in: shared user avatar button opening Account Menu (`Profile`, `Support`,
-///   Theme, Language, `Log out`).
-/// - Logged out: compact Preferences menu (Theme + Language) and `Sign In` CTA on public pages.
+/// Calm right-side top-bar controls (`AS3.CHROME.CONTROLS.01` + `AS3.I18N.THEME.ALL11.01`):
+/// - Desktop (`>= 1024px`): separate `AsodyaLanguageSelector` (`EN`, `PT`, `TH`) and
+///   Sun/Moon `AsodyaThemeToggle` side-by-side in BOTH signed-out and signed-in states.
+/// - Mobile/tablet (`< 1024px`): minimal `Sign In` / user avatar trigger alongside the burger menu.
 class _RightControls extends StatelessWidget {
   final String path;
   final bool showSignInCta;
-  final bool showPreferencesButton;
+  final bool showInlinePreferences;
 
   const _RightControls({
     required this.path,
     required this.showSignInCta,
-    required this.showPreferencesButton,
+    required this.showInlinePreferences,
   });
 
   @override
   Widget build(BuildContext context) {
+    final theme = ThemeScope.of(context);
+    final lang = LanguageScope.of(context);
     return ListenableBuilder(
       listenable: SessionStore.instance,
       builder: (context, _) {
         final session = SessionStore.instance;
-        if (session.hasSession && session.user != null) {
-          return _AvatarAccountMenu(user: session.user!, path: path);
-        }
+        final bool signedIn = session.hasSession && session.user != null;
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (showPreferencesButton) const _PreferencesMenu(),
-            if (showSignInCta) ...[
-              if (showPreferencesButton) const SizedBox(width: 8),
+            if (showInlinePreferences) ...[
+              AsodyaLanguageSelector(
+                activeLanguageCode: _selectorLanguageCode(lang.code),
+                height: 36,
+                tooltip: context.tr('switch_language'),
+                onSelected: (code) => _selectLanguage(context, lang, code),
+              ),
+              const SizedBox(width: 8),
+              track(
+                'shell.theme.toggle',
+                AsodyaThemeToggle(
+                  size: 36,
+                  tooltip: context.tr(
+                    theme.isDark ? 'switch_to_light' : 'switch_to_dark',
+                  ),
+                  onPressed: theme.toggle,
+                ),
+              ),
+              if (signedIn || showSignInCta) const SizedBox(width: 8),
+            ],
+            if (signedIn)
+              _AvatarAccountMenu(user: session.user!, path: path)
+            else if (showSignInCta)
               track(
                 'shell.account.signin',
                 AsodyaButton(
@@ -322,12 +342,38 @@ class _RightControls extends StatelessWidget {
                       AuthService.instance.signIn(returnTo: AppRoutes.menu),
                 ),
               ),
-            ],
           ],
         );
       },
     );
   }
+}
+
+String _selectorLanguageCode(String code) {
+  final normalized = code.trim().toLowerCase();
+  if (normalized == 'th' || normalized.startsWith('th-')) return 'th';
+  if (normalized == 'pt' || normalized.startsWith('pt-')) return 'pt';
+  return 'en';
+}
+
+void _selectLanguage(
+  BuildContext context,
+  LanguageController lang,
+  String code,
+) {
+  final normalized = code.trim().toLowerCase();
+  final AppLanguage target = normalized == 'th'
+      ? AppLanguage.th
+      : normalized == 'pt' || normalized.startsWith('pt-')
+      ? AppLanguage.pt
+      : AppLanguage.en;
+  final String trackId = switch (target) {
+    AppLanguage.en => 'shell.language.english',
+    AppLanguage.pt => 'shell.language.portuguese',
+    AppLanguage.th => 'shell.language.thai',
+  };
+  ScreenTrailScope.maybeOf(context)?.event('click', reportElements[trackId]!);
+  lang.set(target);
 }
 
 /// User avatar trigger opening Profile, Support, Theme, Language, and Log out.
@@ -481,61 +527,7 @@ class _AvatarAccountMenu extends StatelessWidget {
   }
 }
 
-/// Compact preferences menu (Theme + Language) for logged-out visitors (`R02`).
-class _PreferencesMenu extends StatelessWidget {
-  const _PreferencesMenu();
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    final theme = ThemeScope.of(context);
-    final lang = LanguageScope.of(context);
-
-    return MenuAnchor(
-      alignmentOffset: const Offset(0, 8),
-      menuChildren: [
-        track(
-          'shell.theme.toggle',
-          MenuItemButton(
-            key: const Key('top_bar_theme'),
-            closeOnActivate: false,
-            leadingIcon: AsodyaIcon(
-              theme.isDark ? AsodyaIcons.sun : AsodyaIcons.moon,
-              size: 16,
-              color: p.textMuted,
-            ),
-            onPressed: theme.toggle,
-            child: Text(
-              context.tr(theme.isDark ? 'switch_to_light' : 'switch_to_dark'),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
-          child: _LanguageSwitch(
-            code: lang.code,
-            onChanged: (c) => lang.set(
-              c == 'th'
-                  ? AppLanguage.th
-                  : c == 'pt-BR'
-                  ? AppLanguage.pt
-                  : AppLanguage.en,
-            ),
-          ),
-        ),
-      ],
-      builder: (context, controller, _) => IconButton(
-        key: const Key('top_bar_preferences'),
-        tooltip: context.tr('preferences_menu'),
-        icon: AsodyaIcon(AsodyaIcons.settings, size: 19, color: p.textMuted),
-        onPressed: () =>
-            controller.isOpen ? controller.close() : controller.open(),
-      ),
-    );
-  }
-}
-
-/// Full-screen mobile slide drawer with explicit `X` close button (`R03`).
+/// Mobile slide drawer (`288px` canonical width on `>= 340px`) with explicit `X` close button.
 class _MobileDrawer extends StatelessWidget {
   final String path;
   final ValueChanged<String> onNavigateInternal;
@@ -623,12 +615,23 @@ class _MobileDrawer extends StatelessWidget {
       );
     }
 
-    return Material(
-      color: p.surface,
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+    final double screenWidth = MediaQuery.sizeOf(context).width;
+    final double drawerWidth = screenWidth >= 340
+        ? AsodyaWorkspaceShell.mobileDrawerWidth
+        : screenWidth;
+
+    return Align(
+      alignment: Alignment.centerRight,
+      child: SizedBox(
+        key: const Key('mobile_drawer_panel'),
+        width: drawerWidth,
+        height: double.infinity,
+        child: Material(
+          color: p.surface,
+          child: SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
             Container(
               height: AsodyaSpacing.mobileHeaderHeight,
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -709,30 +712,24 @@ class _MobileDrawer extends StatelessWidget {
             ),
             Divider(height: 1, color: p.border),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-              child: Row(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _LanguageSwitch(
-                    code: lang.code,
-                    onChanged: (c) => lang.set(
-                      c == 'th'
-                          ? AppLanguage.th
-                          : c == 'pt-BR'
-                          ? AppLanguage.pt
-                          : AppLanguage.en,
-                    ),
+                  AsodyaLanguageSelector.segmented(
+                    activeLanguageCode: _selectorLanguageCode(lang.code),
+                    tooltip: context.tr('switch_language'),
+                    onSelected: (code) => _selectLanguage(context, lang, code),
                   ),
-                  const Spacer(),
-                  IconButton(
-                    tooltip: context.tr(
-                      theme.isDark ? 'switch_to_light' : 'switch_to_dark',
+                  const SizedBox(height: 10),
+                  track(
+                    'shell.theme.toggle',
+                    AsodyaThemeToggle.drawerRow(
+                      tooltip: context.tr(
+                        theme.isDark ? 'switch_to_light' : 'switch_to_dark',
+                      ),
+                      onPressed: theme.toggle,
                     ),
-                    icon: AsodyaIcon(
-                      theme.isDark ? AsodyaIcons.sun : AsodyaIcons.moon,
-                      size: 20,
-                      color: p.textPrimary,
-                    ),
-                    onPressed: theme.toggle,
                   ),
                 ],
               ),
@@ -740,7 +737,9 @@ class _MobileDrawer extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ),
+  ),
+);
   }
 }
 
