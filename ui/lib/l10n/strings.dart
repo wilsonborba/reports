@@ -666,6 +666,8 @@ class Strings {
     'pub_footer_legal': {'en': 'Legal', 'th': 'กฎหมาย'},
     'nav_profile': {'en': 'Profile', 'th': 'โปรไฟล์'},
     'nav_support': {'en': 'Support', 'th': 'ฝ่ายสนับสนุน'},
+    'nav_admin': {'en': 'Admin', 'th': 'ผู้ดูแล'},
+    'nav_account': {'en': 'Account', 'th': 'บัญชี'},
     'account_menu': {'en': 'Account menu', 'th': 'เมนูบัญชี'},
     'preferences_menu': {'en': 'Preferences', 'th': 'การตั้งค่า'},
     'open_support': {'en': 'Open Support', 'th': 'เปิดฝ่ายสนับสนุน'},

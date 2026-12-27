@@ -2,6 +2,15 @@
 
 All notable changes to this project are listed here. The list comes from the commit history.
 
+## [3.8.0] - 2026-12-27
+
+### Features
+
+- Upgrade `asodya_ui` to `v0.6.0` and enforce `AS3.CHROME.MATRIX.01` across all breakpoints (`390x844` mobile, `768x1024` tablet Option A, `1440x900` desktop) for both public pages and workspace dashboards.
+- Replace custom modal navigation dialog with canonical `Scaffold.endDrawer` (`288px` mobile / `300px` tablet) containing navigation, account/profile actions (including conditional `Admin` for `access_level == 1`), `PREFERENCES` (`EN|PT|TH` + theme row), and Rule 29 version footer.
+- Keep `< 1024px` top bar at `56px` with strictly `[Reports Logo + Reports]` on the left and `[Burger 44x44]` on the right, and move desktop workspace account, theme, language, and sign-out controls into the expandable bottom-left sidebar panel under a minimal `56px` top bar.
+- Synchronize web launcher icons from the locked L1 Reports icon asset.
+
 ## [3.7.0] - 2026-12-27
 
 ### Refactor
