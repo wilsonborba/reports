@@ -12,6 +12,7 @@ class SessionUser {
   /// viewer, project_admin or super_admin
   final String role;
   final bool isSuperAdmin;
+  final int accessLevel;
   final List<String> adminProjects;
 
   const SessionUser({
@@ -20,25 +21,35 @@ class SessionUser {
     this.email = '',
     this.role = 'viewer',
     this.isSuperAdmin = false,
+    this.accessLevel = 0,
     this.adminProjects = const [],
   });
 
   /// Kept for the identity block: Reports logins always come from Asodya Auth.
   String get provider => 'Asodya';
 
-  factory SessionUser.fromMe(Map<String, dynamic> j) => SessionUser(
-        userId: '${j['user_uuid_id'] ?? ''}',
-        role: '${j['role'] ?? 'viewer'}',
-        isSuperAdmin: j['is_super_admin'] == true,
-        adminProjects: [for (final p in (j['admin_projects'] as List? ?? const [])) '$p'],
-      );
+  /// True strictly for platform administrators (`access_level == 1` or super admin).
+  bool get isAdmin => accessLevel == 1 || isSuperAdmin;
 
-  SessionUser withInfo({String? name, String? email}) => SessionUser(
+  factory SessionUser.fromMe(Map<String, dynamic> j) {
+    final bool superAdmin = j['is_super_admin'] == true;
+    final int? parsedLevel = int.tryParse('${j['access_level'] ?? ''}');
+    return SessionUser(
+      userId: '${j['user_uuid_id'] ?? ''}',
+      role: '${j['role'] ?? 'viewer'}',
+      isSuperAdmin: superAdmin,
+      accessLevel: parsedLevel ?? (superAdmin ? 1 : 0),
+      adminProjects: [for (final p in (j['admin_projects'] as List? ?? const [])) '$p'],
+    );
+  }
+
+  SessionUser withInfo({String? name, String? email, int? accessLevel}) => SessionUser(
         userId: userId,
         name: name ?? this.name,
         email: email ?? this.email,
         role: role,
         isSuperAdmin: isSuperAdmin,
+        accessLevel: accessLevel ?? this.accessLevel,
         adminProjects: adminProjects,
       );
 }
@@ -102,11 +113,11 @@ class SessionStore extends ChangeNotifier {
     }
   }
 
-  /// Name and email from the gateway (best effort).
-  void updateInfo({String? name, String? email}) {
+  /// Name, email, and access level from the gateway (best effort).
+  void updateInfo({String? name, String? email, int? accessLevel}) {
     final u = _user;
     if (u == null) return;
-    _user = u.withInfo(name: name, email: email);
+    _user = u.withInfo(name: name, email: email, accessLevel: accessLevel);
     notifyListeners();
   }
 

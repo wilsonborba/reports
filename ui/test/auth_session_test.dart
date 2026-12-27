@@ -435,11 +435,13 @@ void main() {
         CardFilterState.instance.set('cortex', 'r1', 'c1', {'k': 'v'});
         await tester.pumpWidget(_footerApp(open: true));
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('sidebar_account_trigger')));
+        await tester.pumpAndSettle();
         final button = find.byKey(const Key('identity_log_out'));
         expect(
           button,
           findsOneWidget,
-          reason: 'a visible Log out button, not a hidden menu',
+          reason: 'expanded sidebar account panel exposes Sign Out',
         );
         await tester.tap(button);
         await tester.pumpAndSettle();

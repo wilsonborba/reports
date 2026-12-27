@@ -3,7 +3,6 @@ import 'package:reports_ui/core/tracking_manifest.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../../core/config.dart';
 import '../../l10n/strings.dart';
 import '../../models/catalog.dart';
 import '../../routes.dart';
@@ -11,13 +10,12 @@ import '../../services/catalog_service.dart';
 import '../../services/session_store.dart';
 import '../../themes/report_palette.dart';
 import '../brand/brand_mark.dart';
-import '../public/public_layout.dart';
 import 'sidebar_identity.dart';
 
 /// Collapsible left sidebar with Spectrum 2 icons, asymmetric `0px` active indicator,
-/// canonical `Profile` (`https://profile.asodya.com`) and `Support`
-/// (`https://supports.asodya.com?app=reports`) links, and Rule 29 version stamp.
-/// Open: 240 px with labels. Closed: 64 px with icons and tooltips. Hidden under 768 px.
+/// bottom-left expandable Account / Profile panel (`Profile`, `Support`, conditional
+/// `Admin`, theme toggle, `EN|PT|TH`, sign out / sign in), and Rule 29 version stamp.
+/// Open: 240 px with labels. Closed: 64 px with icons and tooltips. Hidden under 1024 px.
 class Sidebar extends StatefulWidget {
   final String? project;
   final String? report;
@@ -26,7 +24,7 @@ class Sidebar extends StatefulWidget {
 
   static const double openWidth = 240;
   static const double closedWidth = 64;
-  static const double minScreenWidth = 768;
+  static const double minScreenWidth = AsodyaSpacing.desktopMinWidth;
   static const int reportPreviewCount = 4;
 
   @override
@@ -163,33 +161,10 @@ class _SidebarState extends State<Sidebar> {
                     ],
                   ),
                 ),
-                Divider(height: 1, color: p.border),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _externalLink(
-                        context,
-                        key: 'profile',
-                        trackId: 'shell.sidebar.profile',
-                        icon: AsodyaIcons.userAvatar,
-                        label: context.tr('nav_profile'),
-                        url: ReportsConfig.profileUrl,
-                      ),
-                      _externalLink(
-                        context,
-                        key: 'support',
-                        trackId: 'shell.sidebar.support',
-                        icon: AsodyaIcons.support,
-                        label: context.tr('nav_support'),
-                        url: ReportsConfig.supportAppUrl,
-                      ),
-                    ],
-                  ),
+                SidebarFooter(
+                  open: _open,
+                  onRequestExpand: () => _setOpen(true),
                 ),
-                SidebarFooter(open: _open),
               ],
             );
           },
@@ -299,64 +274,6 @@ class _SidebarState extends State<Sidebar> {
         },
       ),
     ];
-  }
-
-  Widget _externalLink(
-    BuildContext context, {
-    required String key,
-    required String trackId,
-    required AsodyaIconData icon,
-    required String label,
-    required String url,
-  }) {
-    final p = context.palette;
-    if (!_open) {
-      return _iconOnly(
-        context,
-        key: key,
-        trackId: trackId,
-        icon: icon,
-        label: label,
-        onTap: () => openPublicLink(url),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-      child: track(
-        trackId,
-        InkWell(
-          key: Key('nav_$key'),
-          borderRadius: AsodyaRadius.controlBorder,
-          onTap: () => openPublicLink(url),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            child: Row(
-              children: [
-                AsodyaIcon(icon, size: 17, color: p.textMuted),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      color: p.textPrimary,
-                    ),
-                  ),
-                ),
-                AsodyaIcon(
-                  AsodyaIcons.externalLink,
-                  size: 13,
-                  color: p.textMuted,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   Widget _group(
