@@ -266,8 +266,6 @@ class _ProjectContactRow extends StatelessWidget {
     ];
     final name = Row(
       children: [
-        Container(width: 4, height: 32, color: projectAccent(context, pr.slug)),
-        const SizedBox(width: 14),
         ProjectLogo(project: pr, height: 28),
         const SizedBox(width: 12),
         Flexible(

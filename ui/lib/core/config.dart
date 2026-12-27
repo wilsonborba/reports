@@ -14,7 +14,7 @@ class ReportsConfig {
   static const String gatewayBaseUrl = String.fromEnvironment(
     'GATEWAY_BASE_URL',
     defaultValue: isDevelopment
-        ? 'http://198.51.100.10:8101'
+        ? 'http://127.0.0.1:8101'
         : 'https://api.asodya.com',
   );
 
@@ -28,7 +28,7 @@ class ReportsConfig {
   static const String authBaseUrl = String.fromEnvironment(
     'AUTH_BASE_URL',
     defaultValue: isDevelopment
-        ? 'http://198.51.100.10:8100'
+        ? 'http://127.0.0.1:8100'
         : 'https://auth.asodya.com',
   );
 
@@ -57,7 +57,7 @@ class ReportsConfig {
 
   static const String appVersion = String.fromEnvironment(
     'APP_VERSION',
-    defaultValue: '3.6.1',
+    defaultValue: '3.7.0',
   );
 
   /// Canonical Asodya central portal and legal URLs.
