@@ -298,12 +298,6 @@ class ProjectTile extends StatelessWidget {
       ],
     );
 
-    final radius = AsodyaRadius.forAccentEdge(
-      AsodyaAccentEdge.top,
-      baseRadius: AsodyaRadius.card,
-    );
-    final band = Container(height: 4, color: p.accent);
-
     return LayoutBuilder(
       builder: (context, c) {
         final split = height == null && c.maxWidth >= 920;
@@ -366,15 +360,14 @@ class ProjectTile extends StatelessWidget {
           height: height,
           decoration: BoxDecoration(
             color: p.surface,
-            borderRadius: radius,
+            borderRadius: AsodyaRadius.cardBorder,
             border: Border.all(color: p.border),
           ),
           child: ClipRRect(
-            borderRadius: radius,
+            borderRadius: AsodyaRadius.cardBorder,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                band,
                 if (height == null) content else Expanded(child: content),
               ],
             ),

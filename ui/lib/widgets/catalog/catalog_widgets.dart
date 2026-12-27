@@ -371,62 +371,34 @@ class _CardFrame extends StatelessWidget {
   final Key? cardKey;
   final VoidCallback? onTap;
   final Widget child;
-  final Color? accentColor;
 
   const _CardFrame({
     this.cardKey,
     this.onTap,
     required this.child,
-    this.accentColor,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final radius = accentColor == null
-        ? AsodyaRadius.cardBorder
-        : AsodyaRadius.forAccentEdge(
-            AsodyaAccentEdge.left,
-            baseRadius: AsodyaRadius.card,
-          );
     return Material(
       color: p.surface,
-      borderRadius: radius,
+      borderRadius: AsodyaRadius.cardBorder,
       child: Container(
         decoration: BoxDecoration(
-          borderRadius: radius,
+          borderRadius: AsodyaRadius.cardBorder,
           border: Border.all(color: p.border),
         ),
-        child: ClipRRect(
-          borderRadius: radius,
-          child: Stack(
-            children: [
-              track(
-                'catalog.card.open',
-                InkWell(
-                  key: cardKey,
-                  borderRadius: radius,
-                  onTap: onTap,
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      accentColor == null ? 16 : 19,
-                      16,
-                      16,
-                      16,
-                    ),
-                    child: child,
-                  ),
-                ),
-              ),
-              if (accentColor != null)
-                Positioned(
-                  top: 0,
-                  bottom: 0,
-                  left: 0,
-                  width: AsodyaRadius.accentStripeThickness,
-                  child: ColoredBox(color: accentColor!),
-                ),
-            ],
+        child: track(
+          'catalog.card.open',
+          InkWell(
+            key: cardKey,
+            borderRadius: AsodyaRadius.cardBorder,
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: child,
+            ),
           ),
         ),
       ),
@@ -526,7 +498,6 @@ class ReportCard extends StatelessWidget {
     );
     return _CardFrame(
       cardKey: Key('report_card_${report.slug}'),
-      accentColor: p.accent,
       onTap: onOpen,
       child: compact
           ? Row(

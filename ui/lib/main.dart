@@ -25,12 +25,20 @@ import 'widgets/shell/app_shell.dart';
 import 'services/session_store.dart';
 import 'core/config.dart';
 
+String resolveInitialLocation(Uri initialUri) {
+  final path = initialUri.path;
+  if (path.isEmpty || path == '/') return AppRoutes.home;
+  return initialUri.hasQuery ? '$path?${initialUri.query}' : path;
+}
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  final Uri initialUri = Uri.base;
+  final String initialLocation = resolveInitialLocation(initialUri);
   ClientTelemetryService.instance.init();
   // Path URLs without the hash sign. The base href is / (see ui/scripts/build_cloudflare.sh).
   usePathUrlStrategy();
-  runApp(const ReportsApp());
+  runApp(ReportsApp(initialLocation: initialLocation));
 }
 
 class ReportsApp extends StatefulWidget {

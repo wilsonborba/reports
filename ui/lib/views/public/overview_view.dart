@@ -84,12 +84,6 @@ class OverviewView extends StatelessWidget {
     return PublicPage(
       sections: (context, data) {
         final p = context.palette;
-        final tokens = AsodyaThemeExtension.of(context).colors;
-        final topicAccents = <Color>[
-          tokens.brandPurple,
-          tokens.brandCyan,
-          tokens.brandGreen,
-        ];
         return [
           PublicHero(
             eyebrow: context.tr('pub_home_eyebrow'),
@@ -141,7 +135,6 @@ class OverviewView extends StatelessWidget {
                       for (final pr in data.projects)
                         PublicCard(
                           key: Key('home_project_${pr.slug}'),
-                          accentColor: projectAccent(context, pr.slug),
                           top: ProjectLogo(project: pr, height: 36),
                           label: context.tr('pub_project_label'),
                           title: pr.name,
@@ -176,7 +169,6 @@ class OverviewView extends StatelessWidget {
                     for (var i = 0; i < scienceTopics.length; i++)
                       PublicCard(
                         key: Key('home_topic_${scienceTopics[i].$1}'),
-                        accentColor: topicAccents[i % topicAccents.length],
                         label: '0${i + 1}',
                         title: context.tr(scienceTopics[i].$2),
                         text: context.tr('${scienceTopics[i].$2}_short'),
