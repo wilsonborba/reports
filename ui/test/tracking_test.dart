@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:asodya_ui/asodya_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -59,13 +60,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('top_bar_avatar')));
+    await tester.tap(find.byKey(const Key('sidebar_account_trigger')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('top_bar_theme')));
+    await tester.tap(find.byKey(const Key('sidebar_theme_toggle')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('lang_pt-BR')));
-    await tester.pumpAndSettle();
-    await tester.tapAt(const Offset(10, 200));
+    await tester.tap(find.byKey(AsodyaLanguageSelector.segmentKey('pt')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('report_search')), 'RAG');
     await tester.pump(const Duration(milliseconds: 500));

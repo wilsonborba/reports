@@ -129,7 +129,12 @@ class AuthService {
       final data = (jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>)['data'];
       if (data is Map) {
         final name = '${data['full_name'] ?? data['name'] ?? ''}'.trim();
-        SessionStore.instance.updateInfo(name: name.isEmpty ? null : name, email: data['email'] as String?);
+        final accessLevel = int.tryParse('${data['access_level'] ?? ''}');
+        SessionStore.instance.updateInfo(
+          name: name.isEmpty ? null : name,
+          email: data['email'] as String?,
+          accessLevel: accessLevel,
+        );
       }
     } catch (e) {
       ClientTelemetryService.instance.reportServiceFailure(service: 'gateway', method: 'GET', path: path, status: 0, message: '$e');

@@ -118,6 +118,8 @@ const Map<String, String> portugueseAdditional = {
   'pub_footer_legal': 'Jurídico',
   'nav_profile': 'Perfil',
   'nav_support': 'Suporte',
+  'nav_admin': 'Admin',
+  'nav_account': 'Conta',
   'account_menu': 'Menu da conta',
   'preferences_menu': 'Preferências',
   'open_support': 'Abrir Suporte',
