@@ -45,11 +45,6 @@ class ScienceView extends StatelessWidget {
                     for (var i = 0; i < scienceContent.length; i++)
                       PublicCard(
                         key: Key('science_topic_${scienceContent[i].id}'),
-                        accentColor: [
-                          AsodyaThemeExtension.of(context).colors.brandPurple,
-                          AsodyaThemeExtension.of(context).colors.brandCyan,
-                          AsodyaThemeExtension.of(context).colors.brandGreen,
-                        ][i % 3],
                         label: '0${i + 1}',
                         title: context.tr(scienceContent[i].titleKey),
                         text: context.tr(scienceContent[i].summaryKey),

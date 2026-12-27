@@ -64,13 +64,13 @@ impl Default for Settings {
             database_url: first_env(&["DATABASE_URL"])
                 .map(|u| u.replace("\\/", "/"))
                 .unwrap_or_else(|| {
-                    "postgres://reports_user@198.51.100.10:5432/asodya_reports".into()
+                    "postgres://reports_user@127.0.0.1:5432/asodya_reports".into()
                 }),
-            couchdb_url: env_or("COUCHDB_URL", "http://198.51.100.10:5984"),
+            couchdb_url: env_or("COUCHDB_URL", "http://127.0.0.1:5984"),
             couchdb_database: env_or("COUCHDB_DATABASE", "reports_documents"),
             couchdb_user: first_env(&["COUCHDB_USER"]),
             couchdb_password: first_env(&["COUCHDB_PASSWORD"]),
-            redis_url: normalize_redis_url(env_or("REDIS_URL", "redis://198.51.100.10:6379/6")),
+            redis_url: normalize_redis_url(env_or("REDIS_URL", "redis://127.0.0.1:6379/6")),
             redis_namespace: env_or("REDIS_NAMESPACE", "reports:"),
             service_api_key: env_or("REPORTS_SERVICE_API_KEY", ""),
             api_keys: json_env("REPORTS_API_KEYS"),

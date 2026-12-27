@@ -142,7 +142,7 @@ void main() {
       expect(tester.getSize(promptFinder).width, AsodyaSpacing.cardDefaultMaxWidth);
     });
 
-    testWidgets('ProjectTile enforces sharp 0px top accent edge corners', (tester) async {
+    testWidgets('ProjectTile uses calm AsodyaRadius.cardBorder without decorative top stripe', (tester) async {
       final project = ProjectSummary.fromJson(FakeApi.cortexProject());
       await tester.pumpWidget(
         MaterialApp(
@@ -156,8 +156,8 @@ void main() {
       );
       final tile = tester.widget<Container>(find.byKey(const Key('project_tile_cortex')));
       final radius = (tile.decoration! as BoxDecoration).borderRadius! as BorderRadius;
-      expect(AsodyaRadius.hasSharpCornersOnEdge(radius, AsodyaAccentEdge.top), isTrue);
-      expect(radius.bottomLeft, const Radius.circular(AsodyaRadius.card));
+      expect(radius, AsodyaRadius.cardBorder);
+      expect(AsodyaRadius.hasSharpCornersOnEdge(radius, AsodyaAccentEdge.top), isFalse);
     });
 
     testWidgets('PublicCard with accentColor enforces sharp 0px top accent edge corners', (tester) async {
@@ -341,6 +341,68 @@ void main() {
         expect(value.contains('\u2014'), isFalse, reason: '$key:pt-BR contains em dash');
         expect(value.contains('\u2013'), isFalse, reason: '$key:pt-BR contains en dash');
       });
+    });
+  });
+
+  group('Zero-freedom chrome controls (AS3.CHROME.CONTROLS.01)', () {
+    testWidgets('desktop top bar renders separate AsodyaLanguageSelector and AsodyaThemeToggle when signed out and signed in', (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      FakeApi().install(withSession: false);
+      await tester.pumpWidget(const ReportsApp(initialLocation: '/v1/home'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('top_bar_preferences')), findsNothing);
+      expect(find.byKey(AsodyaLanguageSelector.buttonKey), findsOneWidget);
+      expect(find.byKey(AsodyaThemeToggle.buttonKey), findsOneWidget);
+      expect(find.byKey(const Key('top_bar_sign_in')), findsOneWidget);
+
+      await tester.tap(find.byKey(AsodyaLanguageSelector.buttonKey));
+      await tester.pumpAndSettle();
+      for (final code in ['en', 'pt', 'th']) {
+        expect(find.byKey(AsodyaLanguageSelector.optionKey(code)), findsOneWidget);
+      }
+      await tester.tap(find.byKey(AsodyaLanguageSelector.optionKey('pt')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('top_bar_sign_in')),
+          matching: find.text('Entrar'),
+        ),
+        findsOneWidget,
+      );
+
+      FakeApi().install(withSession: true);
+      await tester.pumpWidget(ReportsApp(key: UniqueKey(), initialLocation: '/v1/menu'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('top_bar_preferences')), findsNothing);
+      expect(find.byKey(AsodyaLanguageSelector.buttonKey), findsOneWidget);
+      expect(find.byKey(AsodyaThemeToggle.buttonKey), findsOneWidget);
+      expect(find.byKey(const Key('top_bar_avatar')), findsOneWidget);
+    });
+
+    testWidgets('mobile top bar stays minimal and opens canonical 288px drawer with segmented language and theme row', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      FakeApi().install(withSession: false);
+      await tester.pumpWidget(const ReportsApp(initialLocation: '/v1/home'));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(AsodyaLanguageSelector.buttonKey), findsNothing);
+      expect(find.byKey(AsodyaThemeToggle.buttonKey), findsNothing);
+      expect(find.byKey(const Key('top_bar_menu')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('top_bar_menu')));
+      await tester.pumpAndSettle();
+
+      final drawerSize = tester.getSize(find.byKey(const Key('mobile_drawer_panel')));
+      expect(drawerSize.width, AsodyaWorkspaceShell.mobileDrawerWidth);
+      expect(find.byKey(AsodyaLanguageSelector.segmentedBarKey), findsOneWidget);
+      expect(find.byKey(AsodyaThemeToggle.drawerRowKey), findsOneWidget);
     });
   });
 }

@@ -110,10 +110,6 @@ class _Node extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final radius = AsodyaRadius.forAccentEdge(
-      AsodyaAccentEdge.top,
-      baseRadius: AsodyaRadius.card,
-    );
     return Opacity(
       opacity: t,
       child: Transform.translate(
@@ -121,48 +117,34 @@ class _Node extends StatelessWidget {
         child: Container(
           decoration: BoxDecoration(
             color: p.canvas,
-            borderRadius: radius,
+            borderRadius: AsodyaRadius.cardBorder,
             border: Border.all(color: p.border),
           ),
-          child: ClipRRect(
-            borderRadius: radius,
-            child: Stack(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 15, 12, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AsodyaIcon(step.icon, size: 19, color: p.textPrimary),
-                      const SizedBox(height: 10),
-                      Text(
-                        step.title,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: p.textPrimary,
-                          height: 1.25,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        step.detail,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: p.textMuted,
-                          height: 1.35,
-                        ),
-                      ),
-                    ],
+                AsodyaIcon(step.icon, size: 19, color: p.textPrimary),
+                const SizedBox(height: 10),
+                Text(
+                  step.title,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: p.textPrimary,
+                    height: 1.25,
                   ),
                 ),
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  height: AsodyaRadius.accentStripeThickness,
-                  child: ColoredBox(color: color),
+                const SizedBox(height: 4),
+                Text(
+                  step.detail,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: p.textMuted,
+                    height: 1.35,
+                  ),
                 ),
               ],
             ),

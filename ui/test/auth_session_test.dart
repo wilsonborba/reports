@@ -474,4 +474,35 @@ void main() {
       },
     );
   });
+
+  group('SSO /sync initial location preservation (AS3.SSO.CALLBACK.01)', () {
+    test('resolveInitialLocation preserves /sync path and auth_exchange_token query', () {
+      expect(
+        resolveInitialLocation(Uri.parse('https://reports.asodya.com/')),
+        '/v1/home',
+      );
+      expect(
+        resolveInitialLocation(
+          Uri.parse('https://reports.asodya.com/sync?auth_exchange_token=tok_123'),
+        ),
+        '/sync?auth_exchange_token=tok_123',
+      );
+    });
+
+    testWidgets('ReportsApp with resolved /sync initialLocation redeems exchange token', (tester) async {
+      api.install(withSession: false);
+      final initialLocation = resolveInitialLocation(
+        Uri.parse('https://reports.asodya.com/sync?auth_exchange_token=tok_123'),
+      );
+      await tester.pumpWidget(ReportsApp(initialLocation: initialLocation));
+      await tester.pumpAndSettle();
+      final exchange = api.requests.singleWhere(
+        (r) => r.url.path.endsWith('/exchange'),
+      );
+      expect(exchange.method, 'POST');
+      final body = jsonDecode(exchange.body) as Map<String, dynamic>;
+      expect(body['auth_exchange_token'], 'tok_123');
+      expect(body['app_id'], 'reports');
+    });
+  });
 }

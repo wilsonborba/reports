@@ -26,13 +26,6 @@ class ProjectsView extends StatelessWidget {
     return PublicPage(
       sections: (context, data) {
         final p = context.palette;
-        final tokens = AsodyaThemeExtension.of(context).colors;
-        final methodAccents = <Color>[
-          tokens.brandPurple,
-          tokens.brandCyan,
-          tokens.brandGreen,
-          tokens.brandPurple,
-        ];
         final methods = [
           (AsodyaIcons.checkBox, 'pub_topic_de', 'schemas'),
           (AsodyaIcons.chartLine, 'pub_topic_st', 'calculations'),
@@ -86,7 +79,6 @@ class ProjectsView extends StatelessWidget {
                     for (var i = 0; i < methods.length; i++)
                       PublicCard(
                         key: Key('method_${methods[i].$3}'),
-                        accentColor: methodAccents[i % methodAccents.length],
                         top: AsodyaIcon(
                           methods[i].$1,
                           size: 24,
@@ -122,8 +114,6 @@ class _ProjectBlock extends StatelessWidget {
     final text = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(height: 4, width: 64, color: projectAccent(context, pr.slug)),
-        const SizedBox(height: 24),
         ProjectLogo(project: pr, height: 48),
         const SizedBox(height: 20),
         Text(
