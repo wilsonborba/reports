@@ -143,12 +143,16 @@ void main() {
     expect(find.byKey(const Key('top_bar_menu')), findsNothing, reason: 'menu button must not appear in dashboard');
   });
 
-  testWidgets('the dashboard omits the menu button on mobile', (tester) async {
+  testWidgets('the dashboard uses endDrawer on mobile instead of desktop sidebar', (tester) async {
     await _open(tester, '/v1/menu/cortex', size: const Size(390, 844));
     for (final id in ['overview', 'about', 'contact']) {
       expect(find.byKey(Key('nav_tab_$id')), findsNothing);
     }
-    expect(find.byKey(const Key('top_bar_menu')), findsNothing);
+    expect(find.byKey(const Key('sidebar')), findsNothing);
+    expect(find.byKey(const Key('top_bar_menu')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('top_bar_menu')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('nav_menu_project_overview')), findsOneWidget);
   });
 
   testWidgets('the landing menu hub shows the menu button on mobile', (tester) async {

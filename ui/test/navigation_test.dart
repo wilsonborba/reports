@@ -42,7 +42,11 @@ void main() {
   });
 
   group('Top bar', () {
-    testWidgets('shows the locked Reports logo and clean title, avatar menu with Profile, Support, theme, language, and no sidebar burger', (tester) async {
+    testWidgets('shows the locked Reports logo and clean title, separate language and theme controls, avatar menu with Profile and Support, and no burger on desktop public hub', (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
       await tester.pumpWidget(_app(const SizedBox()));
       await tester.pumpAndSettle();
       final bar = find.byType(TopBar);
@@ -50,35 +54,42 @@ void main() {
       expect(find.descendant(of: bar, matching: find.textContaining('Asodya')), findsNothing);
       final logo = tester.widget<AsodyaLogo>(find.descendant(of: bar, matching: find.byType(AsodyaLogo)));
       expect(logo.app, AsodyaAppId.reports);
-      expect(find.byIcon(Icons.menu), findsNothing);
+      expect(find.byKey(const Key('top_bar_menu')), findsNothing);
       expect(find.textContaining('Public'), findsNothing);
+      expect(find.byKey(AsodyaLanguageSelector.buttonKey), findsOneWidget);
+      expect(find.byKey(AsodyaThemeToggle.buttonKey), findsOneWidget);
       await tester.tap(find.byKey(const Key('top_bar_avatar')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('top_bar_profile')), findsOneWidget);
       expect(find.byKey(const Key('top_bar_support')), findsOneWidget);
-      expect(find.byKey(const Key('lang_en')), findsOneWidget);
-      expect(find.byKey(const Key('lang_th')), findsOneWidget);
-      expect(find.byKey(const Key('top_bar_theme')), findsOneWidget);
     });
 
     testWidgets('the language and theme switches change the whole app', (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
       final theme = ThemeController();
       final language = LanguageController();
       await tester.pumpWidget(_app(Builder(builder: (c) => Text(c.tr('menu'))), theme: theme, language: language));
       await tester.pumpAndSettle();
       expect(find.text('Menu'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('top_bar_avatar')));
+      await tester.tap(find.byKey(AsodyaLanguageSelector.buttonKey));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('lang_th')));
+      await tester.tap(find.byKey(AsodyaLanguageSelector.optionKey('th')));
       await tester.pumpAndSettle();
       expect(find.text('เมนู'), findsOneWidget);
       expect(language.code, 'th');
-      await tester.tap(find.byKey(const Key('top_bar_theme')));
+      await tester.tap(find.byKey(AsodyaThemeToggle.buttonKey));
       await tester.pumpAndSettle();
       expect(theme.isDark, isFalse);
     });
 
     testWidgets('the name opens the public site', (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
       await tester.pumpWidget(_app(const Text('hub'), path: '/v1/menu/cortex'));
       await tester.pumpAndSettle();
       expect(find.text('project cortex'), findsOneWidget);

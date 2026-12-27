@@ -256,7 +256,7 @@ void main() {
       ]);
     });
 
-    testWidgets('sidebar and top-bar avatar menu open Profile and Support (?app=reports)', (tester) async {
+    testWidgets('sidebar account panel and public top-bar avatar menu open Profile and Support (?app=reports)', (tester) async {
       final launched = <String>[];
       publicLinkLauncher = (url) async => launched.add(url);
       tester.view.physicalSize = const Size(1440, 900);
@@ -266,9 +266,14 @@ void main() {
       await tester.pumpWidget(const ReportsApp(initialLocation: '/v1/menu/cortex'));
       await tester.pumpAndSettle();
 
+      await tester.tap(find.byKey(const Key('sidebar_account_trigger')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('nav_profile')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('nav_support')));
+      await tester.pumpAndSettle();
+
+      await tester.pumpWidget(ReportsApp(key: UniqueKey(), initialLocation: '/v1/home'));
       await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const Key('top_bar_avatar')));
@@ -400,9 +405,114 @@ void main() {
       await tester.pumpAndSettle();
 
       final drawerSize = tester.getSize(find.byKey(const Key('mobile_drawer_panel')));
-      expect(drawerSize.width, AsodyaWorkspaceShell.mobileDrawerWidth);
+      expect(drawerSize.width, AsodyaSpacing.mobileDrawerWidth);
       expect(find.byKey(AsodyaLanguageSelector.segmentedBarKey), findsOneWidget);
       expect(find.byKey(AsodyaThemeToggle.drawerRowKey), findsOneWidget);
+      expect(find.byKey(const Key('drawer_version_label')), findsOneWidget);
+    });
+  });
+
+  group('AS3.CHROME.MATRIX.01 responsive breakpoints and workspace chrome', () {
+    testWidgets('390x844 mobile public renders 56px top bar with strictly Logo+Reports and 44x44 burger', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      FakeApi().install(withSession: false);
+      await tester.pumpWidget(const ReportsApp(initialLocation: '/v1/home'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.byKey(const Key('reports_top_bar'))).height, AsodyaSpacing.mobileHeaderHeight);
+      expect(find.descendant(of: find.byKey(const Key('reports_top_bar')), matching: find.text('Reports')), findsOneWidget);
+      expect(tester.getSize(find.byKey(const Key('top_bar_menu'))).width, greaterThanOrEqualTo(44.0));
+      expect(tester.getSize(find.byKey(const Key('top_bar_menu'))).height, greaterThanOrEqualTo(44.0));
+      expect(find.byKey(AsodyaLanguageSelector.buttonKey), findsNothing);
+      expect(find.byKey(AsodyaThemeToggle.buttonKey), findsNothing);
+      expect(find.byKey(const Key('top_bar_sign_in')), findsNothing);
+      expect(find.byKey(const Key('top_bar_avatar')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('top_bar_menu')));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byKey(const Key('mobile_drawer_panel'))).width, AsodyaSpacing.mobileDrawerWidth);
+      expect(find.byKey(const Key('nav_menu_close')), findsOneWidget);
+      expect(find.byKey(const Key('nav_menu_sign_in')), findsOneWidget);
+      expect(find.text('PREFERENCES'), findsOneWidget);
+      expect(find.byKey(AsodyaLanguageSelector.segmentedBarKey), findsOneWidget);
+      expect(find.byKey(AsodyaThemeToggle.drawerRowKey), findsOneWidget);
+      expect(find.byKey(const Key('drawer_version_label')), findsOneWidget);
+    });
+
+    testWidgets('768x1024 tablet Option A collapses sidebar into 300px endDrawer with 56px minimal top bar', (tester) async {
+      tester.view.physicalSize = const Size(768, 1024);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final api = FakeApi();
+      api.me = {...api.me, 'is_super_admin': true};
+      api.install(withSession: true);
+      await tester.pumpWidget(const ReportsApp(initialLocation: '/v1/menu/cortex'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('sidebar')), findsNothing);
+      expect(tester.getSize(find.byKey(const Key('reports_top_bar'))).height, AsodyaSpacing.mobileHeaderHeight);
+      expect(find.byKey(const Key('top_bar_menu')), findsOneWidget);
+      expect(find.byKey(AsodyaLanguageSelector.buttonKey), findsNothing);
+      expect(find.byKey(AsodyaThemeToggle.buttonKey), findsNothing);
+      expect(find.byKey(const Key('top_bar_avatar')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('top_bar_menu')));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byKey(const Key('mobile_drawer_panel'))).width, AsodyaSpacing.tabletDrawerWidth);
+      expect(find.byKey(const Key('drawer_account_header')), findsOneWidget);
+      expect(find.byKey(const Key('nav_menu_profile')), findsOneWidget);
+      expect(find.byKey(const Key('nav_menu_support')), findsOneWidget);
+      expect(find.byKey(const Key('nav_menu_admin')), findsOneWidget);
+      expect(find.byKey(const Key('nav_menu_log_out')), findsOneWidget);
+      expect(find.byKey(const Key('drawer_version_label')), findsOneWidget);
+    });
+
+    testWidgets('1440x900 desktop workspace uses 56px minimal top bar and expandable bottom-left sidebar controls', (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      FakeApi().install(withSession: true);
+      await tester.pumpWidget(const ReportsApp(initialLocation: '/v1/menu/cortex'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('sidebar')), findsOneWidget);
+      expect(tester.getSize(find.byKey(const Key('reports_top_bar'))).height, AsodyaSpacing.workspaceDesktopTopBarHeight);
+      expect(find.byKey(const Key('top_bar_menu')), findsNothing);
+      expect(find.byKey(AsodyaLanguageSelector.buttonKey), findsNothing);
+      expect(find.byKey(AsodyaThemeToggle.buttonKey), findsNothing);
+      expect(find.byKey(const Key('top_bar_avatar')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('sidebar_account_trigger')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('sidebar_account_panel')), findsOneWidget);
+      expect(find.byKey(const Key('nav_profile')), findsOneWidget);
+      expect(find.byKey(const Key('nav_support')), findsOneWidget);
+      expect(find.byKey(const Key('nav_admin')), findsNothing);
+      expect(find.byKey(const Key('sidebar_theme_toggle')), findsOneWidget);
+      expect(find.byKey(AsodyaLanguageSelector.segmentedBarKey), findsOneWidget);
+      expect(find.byKey(const Key('identity_log_out')), findsOneWidget);
+    });
+
+    testWidgets('/v1/embed/ stays chromeless without TopBar or Sidebar', (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      FakeApi().withReport('cortex', 'report_1', 1).install(withSession: false);
+      await tester.pumpWidget(const ReportsApp(initialLocation: '/v1/embed/cortex/report_1/d1'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('reports_top_bar')), findsNothing);
+      expect(find.byKey(const Key('sidebar')), findsNothing);
     });
   });
 }
